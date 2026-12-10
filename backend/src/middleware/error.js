@@ -1,0 +1,49 @@
+/**
+ * Error handling:
+ *
+ *   The last two middlewares in the app. `notFoundHandler` answers unknown
+ *   routes; `errorHandler` turns every thrown error into `{ error: message }`.
+ *   HttpErrors keep their status and message; multer, Mongoose validation and
+ *   duplicate-key errors become readable 400/409s; anything else is logged
+ *   and answered as a generic 500 so internals never reach the client.
+ */
+const multer = require('multer');
+const mongoose = require('mongoose');
+const { HttpError } = require('../utils/httpError');
+const { removeUpload } = require('./upload');
+
+/** 404 for any route nothing else matched. */
+function notFoundHandler(req, res) {
+  res.status(404).json({ error: `Route not found: ${req.method} ${req.path}` });
+}
+
+/** Final error handler; Express 5 sends rejected async handlers here too. */
+// eslint-disable-next-line no-unused-vars
+function errorHandler(err, req, res, _next) {
+  // A request that failed after multer saved its file must not leave it behind.
+  if (req.file) removeUpload(req.file.filename);
+
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+
+  if (err instanceof multer.MulterError) {
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'Bill must be 10 MB or smaller' : err.message;
+    return res.status(400).json({ error: message });
+  }
+
+  if (err instanceof mongoose.Error.ValidationError) {
+    const first = Object.values(err.errors)[0];
+    return res.status(400).json({ error: first ? first.message : 'Invalid data' });
+  }
+
+  if (err?.code === 11000) {
+    const field = Object.keys(err.keyValue || {})[0] || 'value';
+    return res.status(409).json({ error: `That ${field} is already in use by another account` });
+  }
+
+  if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Malformed JSON body' });
+
+  console.error('[error]', err);
+  return res.status(500).json({ error: 'Something went wrong. Please try again.' });
+}
+
+module.exports = { notFoundHandler, errorHandler };

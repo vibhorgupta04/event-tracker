@@ -1,0 +1,87 @@
+/**
+ * The signed-in user's own account (all routes require a session):
+ *
+ *   GET    /me                 profile
+ *   PATCH  /me                 { name?, currency? }             edit profile
+ *   POST   /me/contact         { email | phone, code }          add or change email / mobile
+ *   DELETE /me/contact/:field  field = email | phone            remove one (never the last)
+ *   DELETE /me                 delete the account, its events, expenses and bill files
+ *
+ * Email and mobile are sign-in identifiers, so changing one needs a code sent
+ * to the new address first (POST /auth/otp/request). Otherwise anyone could
+ * attach someone else's number to their account.
+ */
+const express = require('express');
+const User = require('../models/User');
+const Event = require('../models/Event');
+const Expense = require('../models/Expense');
+const { requireAuth } = require('../middleware/auth');
+const { removeUpload } = require('../middleware/upload');
+const { checkOtp } = require('../utils/otp');
+const { cleanEmail, cleanPhone, cleanText } = require('../utils/validate');
+const { badRequest, HttpError } = require('../utils/httpError');
+
+const router = express.Router();
+router.use(requireAuth);
+
+/** GET /me — the current user's profile. */
+router.get('/', (req, res) => {
+  res.json({ user: req.user.toPublic() });
+});
+
+/** PATCH /me — update name and/or display currency. */
+router.patch('/', async (req, res) => {
+  const { name, currency } = req.body || {};
+  if (name !== undefined) req.user.name = cleanText(name, { field: 'Name', max: 80, required: true });
+  if (currency !== undefined) {
+    const code = String(currency).trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(code)) throw badRequest('Currency must be a 3-letter code like INR or USD');
+    req.user.currency = code;
+  }
+  await req.user.save();
+  res.json({ user: req.user.toPublic() });
+});
+
+/** POST /me/contact — set a verified email or mobile on the account. */
+router.post('/contact', async (req, res) => {
+  const body = req.body || {};
+  if (Boolean(body.email) === Boolean(body.phone)) throw badRequest('Provide either an email or a mobile number');
+
+  const field = body.email ? 'email' : 'phone';
+  const value = field === 'email' ? cleanEmail(body.email) : cleanPhone(body.phone);
+
+  const taken = await User.exists({ [field]: value, _id: { $ne: req.user._id } });
+  if (taken) throw new HttpError(409, `That ${field === 'email' ? 'email' : 'mobile number'} is already used by another account`);
+
+  await checkOtp(value, body.code);
+  req.user[field] = value;
+  await req.user.save();
+  res.json({ user: req.user.toPublic() });
+});
+
+/** DELETE /me/contact/:field — remove email or phone, keeping at least one. */
+router.delete('/contact/:field', async (req, res) => {
+  const { field } = req.params;
+  if (!['email', 'phone'].includes(field)) throw badRequest('Field must be email or phone');
+  const other = field === 'email' ? 'phone' : 'email';
+  if (!req.user[other]) throw badRequest('You need at least one way to sign in');
+
+  req.user[field] = undefined;
+  await req.user.save();
+  res.json({ user: req.user.toPublic() });
+});
+
+/** DELETE /me — permanently delete the account and everything it owns. */
+router.delete('/', async (req, res) => {
+  const owner = req.user._id;
+  const bills = await Expense.find({ owner, bill: { $ne: null } }, { 'bill.filename': 1 }).lean();
+
+  await Expense.deleteMany({ owner });
+  await Event.deleteMany({ owner });
+  await User.deleteOne({ _id: owner });
+  await Promise.all(bills.map((e) => removeUpload(e.bill.filename)));
+
+  res.status(204).end();
+});
+
+module.exports = router;

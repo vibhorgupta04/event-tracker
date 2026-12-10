@@ -1,0 +1,13 @@
+# dependencies
+node_modules/
+
+# secrets: copy .env.example to .env instead
+.env
+.env*.local
+
+# personal Claude Code settings
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db

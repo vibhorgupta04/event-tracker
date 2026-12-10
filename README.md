@@ -1,0 +1,92 @@
+# Event Expenses
+
+Track what each person spends on an event and what the event costs in total.
+There is no splitting: just who spent what, by person and by category.
+
+```
+backend/   Node + Express + MongoDB API (plain JavaScript)
+mobile/    React Native app (Expo SDK 58, Expo Router, plain JavaScript)
+```
+
+## Features
+
+- Sign in with a **mobile number or email** using a 6-digit one-time code (no passwords)
+- **Events** with their **people** (people are just names, no account needed)
+- **Expenses**: amount, title, who paid, category, date, **notes** and a **bill photo** (camera or gallery)
+- Per-event **total**, **spend per person** (with share bars, tap to filter) and **spend per category**
+- Categories with icons: Food & Drinks, Entertainment, Transportation, Home, Life, Utilities, Shopping, Travel, Gifts, Decoration, Uncategorised
+- **Account**: profile (name, currency, verified email/mobile), **appearance** (System / Light / Dark), sign out, delete account
+
+## Run it
+
+### Quick start: both at once
+
+From the project root (after the one-time `.env` setup in steps 1 and 2 below):
+
+```bash
+npm run install:all     # installs root, backend and mobile dependencies
+npm run dev             # starts the API and Expo together, logs prefixed [api] / [app]
+```
+
+Keys you type go to Expo (`r` reload, `a` Android…). To send one to the API
+instead, prefix it: `api:rs` restarts nodemon. Ctrl+C stops both.
+`npm run dev:api` or `npm run dev:app` starts just one.
+
+### 1. Backend
+
+```bash
+cd backend
+npm install
+cp .env.example .env    # then fill in MONGODB_URI and JWT_SECRET
+npm run dev             # http://localhost:4000, restarts on save
+```
+
+Check it: `curl http://localhost:4000/health` → `{"ok":true,"db":"up"}`
+
+### 2. Mobile app
+
+```bash
+cd mobile
+npm install
+# point the app at the API. On a real phone use your computer's LAN IP, not localhost:
+echo "EXPO_PUBLIC_API_URL=http://192.168.1.9:4000" > .env
+npx expo start
+```
+
+Scan the QR code with Expo Go (Android) or the Camera app (iOS). Phone and
+computer must be on the same Wi-Fi. If the app says it can't reach the server,
+check the IP in `mobile/.env` and that Windows Firewall allows Node on port 4000.
+
+### Sign-in codes in development
+
+No SMS or email provider is connected yet. While `NODE_ENV` is not
+`production`, the API prints each code in its console and returns it to the
+app, which shows it as "Dev mode code" on the code screen.
+
+To go live, send the code from `deliver()` in
+[backend/src/utils/otp.js](backend/src/utils/otp.js) with a provider (Twilio,
+MSG91, AWS SES, SMTP…) and set `NODE_ENV=production`.
+
+## API
+
+All routes except `/health`, `/auth/*` and `/categories` need
+`Authorization: Bearer <token>`. Errors are always `{ "error": "message" }`.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| POST | `/auth/otp/request` | `{ email }` or `{ phone }`: send a code |
+| POST | `/auth/otp/verify` | `{ email \| phone, code, name? }`: sign in or sign up, returns `{ token, user }` |
+| GET | `/categories` | category list with icons and colours |
+| GET / PATCH / DELETE | `/me` | profile; edit `{ name, currency }`; delete account and all data |
+| POST | `/me/contact` | `{ email \| phone, code }`: add or change a verified sign-in method |
+| DELETE | `/me/contact/:field` | remove email or phone (at least one must stay) |
+| GET / POST | `/events` | list (with totals) / create `{ name, date, description, people: [names] }` |
+| GET / PATCH / DELETE | `/events/:id` | event + summary (total, by person, by category) / edit / delete |
+| POST | `/events/:id/people` | add a person `{ name }` |
+| PATCH / DELETE | `/events/:id/people/:personId` | rename / remove (refused while they have expenses) |
+| GET / POST | `/events/:id/expenses` | list (`?personId=&category=`) / add (JSON or multipart with `bill`) |
+| GET / PATCH / DELETE | `/expenses/:id` | read / edit (`removeBill=true` drops the bill) / delete |
+| GET | `/expenses/:id/bill` | the bill file (owner only) |
+
+Bills are JPG, PNG, WebP, HEIC or PDF up to 10 MB, stored in `backend/uploads/`
+under random names and never served publicly.

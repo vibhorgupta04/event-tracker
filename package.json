@@ -1,0 +1,15 @@
+{
+  "name": "event-expense-tracker-root",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Runs the API and the Expo app together",
+  "scripts": {
+    "install:all": "npm install && npm --prefix backend install && npm --prefix mobile install",
+    "dev": "concurrently -k -n api,app -c blue,magenta --handle-input --default-input-target app \"npm --prefix backend run dev\" \"npm --prefix mobile start\"",
+    "dev:api": "npm --prefix backend run dev",
+    "dev:app": "npm --prefix mobile start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
