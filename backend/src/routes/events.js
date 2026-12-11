@@ -23,6 +23,9 @@
  * owner only sees them in the separate `invites` list of the event response.
  * Sending is rate limited because it can message arbitrary numbers.
  *
+ * The owner is always one of the event's people (added automatically) so they can
+ * log their own expenses; they cannot remove themselves.
+ *
  * Expenses of an event are under routes/expenses.js.
  */
 const express = require('express');
@@ -65,6 +68,19 @@ async function loadOwnedEvent(req, id) {
   const event = await Event.findOne({ _id: id, owner: req.user._id });
   if (!event) throw notFound('Event not found');
   return event;
+}
+
+/**
+ * Make sure the owner is one of the event's people (linked to their account),
+ * so they can log their own expenses. New events get it at creation; older
+ * events get it the first time the owner opens them.
+ * @param {import('mongoose').Document} event
+ * @param {import('mongoose').Document} user  the owner
+ */
+async function ensureOwnerPerson(event, user) {
+  if (event.people.some((p) => p.user?.equals(user._id))) return;
+  event.people.push({ name: (user.name || 'Me').slice(0, 60), email: user.email || '', phone: user.phone || '', user: user._id });
+  await event.save();
 }
 
 /**
@@ -191,6 +207,7 @@ router.post('/', async (req, res) => {
     description: cleanText(body.description, { field: 'Description', max: 500 }),
     date: cleanDate(body.date, new Date()),
   });
+  await ensureOwnerPerson(event, req.user);
 
   await sendEventWithSummary(req, res, event, 201);
 });
@@ -198,6 +215,7 @@ router.post('/', async (req, res) => {
 /** GET /events/:id — one event and its breakdown (owner or member). */
 router.get('/:id', async (req, res) => {
   const event = await loadAccessibleEvent(req, req.params.id);
+  if (event.owner.equals(req.user._id)) await ensureOwnerPerson(event, req.user);
   await sendEventWithSummary(req, res, event);
 });
 
@@ -268,6 +286,7 @@ router.delete('/:id/people/:personId', async (req, res) => {
   assertId(req.params.personId, 'person id');
   const person = event.people.id(req.params.personId);
   if (!person) throw notFound('Person not found');
+  if (person.user?.equals(req.user._id)) throw new HttpError(409, "That's you. You can't remove yourself from your own event.");
 
   const used = await Expense.countDocuments({ event: event._id, paidBy: person._id });
   if (used > 0) {

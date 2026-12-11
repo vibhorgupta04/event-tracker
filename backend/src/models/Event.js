@@ -55,6 +55,7 @@ eventSchema.methods.toPublic = function toPublic(stats, viewer = {}) {
       id: p._id.toString(),
       name: p.name,
       joined: Boolean(p.user),
+      you: Boolean(viewer.userId && p.user?.equals(viewer.userId)),
       ...(isOwner ? { phone: p.phone, email: p.email } : {}),
     })),
     total: stats?.total ?? 0,

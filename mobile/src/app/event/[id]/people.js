@@ -193,7 +193,7 @@ export default function People() {
                       <Text style={[styles.meta, { color: colors.textMuted }]}>
                         {formatMoney(stats?.total || 0, user?.currency)} · {stats?.count || 0} {stats?.count === 1 ? 'expense' : 'expenses'}
                       </Text>
-                      {p.joined ? <Text style={[styles.meta, styles.badge, { color: colors.primary }]}>Joined</Text> : null}
+                      {p.joined ? <Text style={[styles.meta, styles.badge, { color: colors.primary }]}>{p.you ? 'You' : 'Joined'}</Text> : null}
                     </View>
                   )}
                   {isEditing ? (
@@ -210,14 +210,16 @@ export default function People() {
                       <Pressable hitSlop={8} onPress={() => setEditing({ id: p.id, name: p.name })} accessibilityLabel={`Rename ${p.name}`}>
                         <Ionicons name="pencil-outline" size={20} color={colors.textMuted} />
                       </Pressable>
-                      <Pressable
-                        hitSlop={8}
-                        onPress={() => remove(p)}
-                        accessibilityLabel={`Remove ${p.name}`}
-                        style={[styles.iconBtn, { backgroundColor: colors.dangerSoft }]}
-                      >
-                        <Ionicons name="trash-outline" size={16} color={colors.danger} />
-                      </Pressable>
+                      {p.you ? null : (
+                        <Pressable
+                          hitSlop={8}
+                          onPress={() => remove(p)}
+                          accessibilityLabel={`Remove ${p.name}`}
+                          style={[styles.iconBtn, { backgroundColor: colors.dangerSoft }]}
+                        >
+                          <Ionicons name="trash-outline" size={16} color={colors.danger} />
+                        </Pressable>
+                      )}
                     </>
                   )}
                 </View>
