@@ -5,7 +5,7 @@
  *   into two guarded groups with Stack.Protected:
  *
  *     signed out   sign-in, verify
- *     signed in    (tabs) [Events, Account], event/*, expense/*, profile, appearance
+ *     signed in    (tabs) [Events, Account], invites, event/*, expense/*, profile, appearance
  *
  *   Signing in or out flips the guards. Each group names where a blocked
  *   visit goes (redirectTo): signed-out visitors to /sign-in, signed-in
@@ -15,8 +15,31 @@
 import { StatusBar } from 'expo-status-bar';
 import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router';
 import { useMemo } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 import { AppThemeProvider, useTheme } from '@/context/theme';
 import { AuthProvider, useAuth } from '@/context/auth';
+
+/**
+ * On web, keeps the app in a centred, phone-width column with hairline
+ * edges so it reads cleanly on a wide window. Native renders children as-is.
+ * @param {{ children: React.ReactNode }} props
+ */
+function Frame({ children }) {
+  const { colors } = useTheme();
+  if (Platform.OS !== 'web') return children;
+  return (
+    <View style={[styles.outer, { backgroundColor: colors.background }]}>
+      <View style={[styles.column, { borderColor: colors.border }]}>{children}</View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  // On web the frame is fixed to all four window edges, so it always matches the
+  // visible viewport at any width or height (including mobile browser toolbars).
+  outer: { flex: 1, alignItems: 'center', ...(Platform.OS === 'web' ? { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden' } : null) },
+  column: { flex: 1, width: '100%', maxWidth: 480, borderLeftWidth: 1, borderRightWidth: 1 },
+});
 
 /** The navigator, once the session has been restored. */
 function RootStack() {
@@ -44,6 +67,7 @@ function RootStack() {
   return (
     <ThemeProvider value={navTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      <Frame>
       <Stack
         screenOptions={{
           headerShadowVisible: false,
@@ -60,7 +84,8 @@ function RootStack() {
 
         <Stack.Protected guard={!!user} redirectTo="/sign-in">
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="event/new" options={{ title: 'New event', presentation: 'modal' }} />
+          <Stack.Screen name="invites" options={{ title: 'Invites' }} />
+          <Stack.Screen name="event/new"options={{ title: 'New event', presentation: 'modal' }} />
           <Stack.Screen name="event/[id]/index" options={{ title: '' }} />
           <Stack.Screen name="event/[id]/edit" options={{ title: 'Edit event' }} />
           <Stack.Screen name="event/[id]/people" options={{ title: 'People' }} />
@@ -71,6 +96,7 @@ function RootStack() {
           <Stack.Screen name="appearance" options={{ title: 'Appearance' }} />
         </Stack.Protected>
       </Stack>
+      </Frame>
     </ThemeProvider>
   );
 }

@@ -6,6 +6,7 @@
  *   /categories           expense categories               (routes/categories.js)
  *   /me                   profile and account              (routes/users.js)
  *   /events               events and their people          (routes/events.js)
+ *   /invites              invites I received, accept/decline  (routes/invites.js)
  *   /events/:id/expenses, /expenses/:id                     (routes/expenses.js)
  *
  * Built separately from server.js so it can be imported by tests without
@@ -41,6 +42,7 @@ function createApp() {
   app.use('/categories', require('./routes/categories'));
   app.use('/me', require('./routes/users'));
   app.use('/events', require('./routes/events'));
+  app.use('/invites', require('./routes/invites'));
   app.use('/', require('./routes/expenses'));
 
   app.use(notFoundHandler);

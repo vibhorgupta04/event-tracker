@@ -1,7 +1,8 @@
 /**
  * Event (route: /event/:id)
  *
- *   The answer to "what did this cost and who spent it":
+ *   The answer to "what did this cost and who spent it" (the owner also gets People
+ *   and Edit buttons; people who joined by invite can only read and add expenses):
  *     - total for the event
  *     - spend per person (bar = share of the total), tap to filter the list
  *     - spend per category
@@ -12,7 +13,7 @@
  */
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { Link, router, useLocalSearchParams, useNavigation } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/theme';
 import { useAuth } from '@/context/auth';
@@ -38,8 +39,11 @@ function ShareBar({ percent, color }) {
 function ExpenseRow({ expense, personName, currency }) {
   const { colors } = useTheme();
   return (
-    <Link href={`/expense/${expense.id}`} asChild>
-      <Pressable style={({ pressed }) => [styles.expense, pressed && { backgroundColor: colors.surfaceAlt }]}>
+    <>
+      <Pressable
+        onPress={() => router.push(`/expense/${expense.id}`)}
+        style={({ pressed }) => [styles.expense, pressed && { backgroundColor: colors.surfaceAlt }]}
+      >
         <CategoryIcon category={expense.category} size={40} />
         <View style={styles.flex}>
           <Text style={[styles.expenseTitle, { color: colors.text }]} numberOfLines={1}>
@@ -57,7 +61,7 @@ function ExpenseRow({ expense, personName, currency }) {
           </View>
         </View>
       </Pressable>
-    </Link>
+    </>
   );
 }
 
@@ -83,7 +87,8 @@ export default function EventScreen() {
   useLayoutEffect(() => {
     navigation.setOptions({
       title: event?.name || '',
-      headerRight: () => (
+      headerRight: () =>
+        event?.role !== 'owner' ? null : (
         <View style={styles.headerActions}>
           <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/people`)} accessibilityLabel="People">
             <Ionicons name="people-outline" size={22} color={colors.text} />
@@ -94,7 +99,7 @@ export default function EventScreen() {
         </View>
       ),
     });
-  }, [navigation, event?.name, id, colors.text]);
+  }, [navigation, event?.name, event?.role, id, colors.text]);
 
   const refresh = () => {
     eventReq.refresh();
@@ -107,7 +112,7 @@ export default function EventScreen() {
 
   /** Go to add-expense, or to People first if nobody has been added yet. */
   const addExpense = () => {
-    if (!event.people.length) router.push(`/event/${id}/people`);
+    if (!event.people.length && event.role === 'owner') router.push(`/event/${id}/people`);
     else router.push({ pathname: '/expense/new', params: { eventId: id } });
   };
 

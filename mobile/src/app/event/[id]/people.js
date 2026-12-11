@@ -1,9 +1,15 @@
 /**
  * People of an event (route: /event/:id/people)
  *
- *   Add people (POST /events/:id/people), rename them (PATCH ...), or remove
- *   them (DELETE ...). The server refuses to remove someone who still has
- *   expenses and says so; that message is shown as is.
+ *   People join by invite only: type a mobile number or email and tap Invite
+ *   (POST /events/:id/invites). If they have an account the invite appears in
+ *   their app; if not, they are messaged that someone invited them. An
+ *   invited person is NOT in the event yet: they are listed under "Invited"
+ *   (pending or declined, with a cancel button) and move into "People" only
+ *   once they accept. People can be renamed (PATCH /events/:id/people/:id) or
+ *   removed (DELETE ...); the server refuses to remove someone who still has
+ *   expenses and says so, and that message is shown as is.
+ *   Only the event owner reaches this screen.
  */
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -20,12 +26,25 @@ import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
 import { font, radius, spacing } from '@/theme';
 
+/** Treat anything with an @ as an email, everything else as a mobile number. */
+const contactBody = (text) => (text.includes('@') ? { email: text.trim() } : { phone: text.trim() });
+
+/**
+ * One line telling the owner what happened to an invite they just sent.
+ * @param {{ delivery: 'app'|'message', to: string }} invite
+ */
+const inviteNotice = (invite) =>
+  invite.delivery === 'app'
+    ? `${invite.to} has an account. The invite is in their app; they join once they accept.`
+    : `${invite.to} has no account yet. We messaged them that you invited them; they join once they sign up and accept.`;
+
 export default function People() {
   const { id } = useLocalSearchParams();
   const { colors } = useTheme();
   const { user } = useAuth();
   const { data, error, loading, refresh, setData } = useRequest(`/events/${id}`);
-  const [name, setName] = useState('');
+  const [contact, setContact] = useState('');
+  const [notice, setNotice] = useState('');
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState('');
   const [editing, setEditing] = useState(null); // { id, name }
@@ -33,16 +52,23 @@ export default function People() {
   if (loading || (error && !data)) return <CenteredState error={error} onRetry={refresh} />;
 
   const { event, summary } = data;
+  const invites = data.invites || [];
   const totals = Object.fromEntries(summary.byPerson.map((p) => [p.personId, p]));
 
-  /** Add the typed person. */
+  /** Invite the typed contact. */
   const add = async () => {
-    if (!name.trim()) return;
+    if (!contact.trim()) {
+      setAddError('Enter their mobile number or email');
+      return;
+    }
     setAdding(true);
     setAddError('');
+    setNotice('');
     try {
-      setData(await api.post(`/events/${id}/people`, { name: name.trim() }));
-      setName('');
+      const res = await api.post(`/events/${id}/invites`, contactBody(contact));
+      setData(res);
+      if (res.invite) setNotice(inviteNotice(res.invite));
+      setContact('');
     } catch (err) {
       setAddError(err.message);
     } finally {
@@ -53,11 +79,21 @@ export default function People() {
   /** Save a rename. */
   const saveEdit = async () => {
     if (!editing?.name.trim()) return;
+    setNotice('');
     try {
       setData(await api.patch(`/events/${id}/people/${editing.id}`, { name: editing.name.trim() }));
       setEditing(null);
     } catch (err) {
       Alert.alert('Could not rename', err.message);
+    }
+  };
+
+  /** Withdraw an invite that has not been accepted. */
+  const cancelInvite = async (invite) => {
+    try {
+      setData(await api.del(`/events/${id}/invites/${invite.id}`));
+    } catch (err) {
+      Alert.alert('Could not cancel', err.message);
     }
   };
 
@@ -80,23 +116,52 @@ export default function People() {
 
   return (
     <FormScreen>
-      <View style={styles.addRow}>
+      <View style={styles.addForm}>
+        <View style={styles.addRow}>
         <TextField
           style={styles.flex}
-          value={name}
+          value={contact}
           onChangeText={(t) => {
-            setName(t);
+            setContact(t);
             setAddError('');
           }}
-          placeholder="Add a person"
-          autoCapitalize="words"
+          placeholder="Their mobile or email"
+          autoCapitalize="none"
+          keyboardType="email-address"
           returnKeyType="done"
           onSubmitEditing={add}
-          maxLength={60}
+          maxLength={120}
           error={addError}
         />
-        <Button title="Add" onPress={add} loading={adding} style={styles.addBtn} />
+          <Button title="Invite" onPress={add} loading={adding} style={styles.addBtn} />
+        </View>
+        {notice ? <Text style={[styles.notice, { color: colors.textMuted }]}>{notice}</Text> : null}
       </View>
+
+      {invites.length ? (
+        <View style={styles.group}>
+          <SectionTitle>Invited</SectionTitle>
+          <Card>
+            {invites.map((inv, i) => (
+              <View
+                key={inv.id}
+                style={[styles.row, i < invites.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }]}
+              >
+                <Avatar name={inv.email || inv.phone} size={36} />
+                <View style={styles.flex}>
+                  <Text style={[styles.name, { color: colors.text }]}>{inv.email || inv.phone}</Text>
+                  <Text style={[styles.meta, styles.badge, { color: inv.status === 'declined' ? colors.danger : colors.textMuted }]}>
+                    {inv.status === 'declined' ? 'Declined' : 'Waiting to accept'}
+                  </Text>
+                </View>
+                <Pressable hitSlop={8} onPress={() => cancelInvite(inv)} accessibilityLabel="Cancel invite">
+                  <Ionicons name="close-circle-outline" size={26} color={colors.textFaint} />
+                </Pressable>
+              </View>
+            ))}
+          </Card>
+        </View>
+      ) : null}
 
       {event.people.length ? (
         <View style={styles.group}>
@@ -112,21 +177,23 @@ export default function People() {
                 >
                   <Avatar name={isEditing ? editing.name : p.name} size={36} />
                   {isEditing ? (
-                    <TextField
-                      style={styles.flex}
-                      value={editing.name}
-                      onChangeText={(t) => setEditing({ ...editing, name: t })}
-                      autoFocus
-                      returnKeyType="done"
-                      onSubmitEditing={saveEdit}
-                      maxLength={60}
-                    />
+                    <View style={styles.flex}>
+                      <TextField
+                        value={editing.name}
+                        onChangeText={(t) => setEditing({ ...editing, name: t })}
+                        autoFocus
+                        returnKeyType="done"
+                        onSubmitEditing={saveEdit}
+                        maxLength={60}
+                      />
+                    </View>
                   ) : (
                     <View style={styles.flex}>
                       <Text style={[styles.name, { color: colors.text }]}>{p.name}</Text>
                       <Text style={[styles.meta, { color: colors.textMuted }]}>
                         {formatMoney(stats?.total || 0, user?.currency)} · {stats?.count || 0} {stats?.count === 1 ? 'expense' : 'expenses'}
                       </Text>
+                      {p.joined ? <Text style={[styles.meta, styles.badge, { color: colors.primary }]}>Joined</Text> : null}
                     </View>
                   )}
                   {isEditing ? (
@@ -159,7 +226,9 @@ export default function People() {
           </Card>
         </View>
       ) : (
-        <EmptyState icon="people-outline" title="No people yet" message="Add everyone who will spend money on this event." />
+        invites.length ? null : (
+        <EmptyState icon="people-outline" title="No people yet" message="Invite everyone who will spend money on this event. They join once they accept." />
+      )
       )}
     </FormScreen>
   );
@@ -167,6 +236,9 @@ export default function People() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  addForm: { gap: spacing.sm },
+  notice: { fontSize: font.small, lineHeight: 18 },
+  badge: { fontWeight: '600' },
   addRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
   addBtn: { minWidth: 76 },
   group: { gap: spacing.sm },

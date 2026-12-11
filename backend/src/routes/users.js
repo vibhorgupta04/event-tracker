@@ -5,7 +5,8 @@
  *   PATCH  /me                 { name?, currency? }             edit profile
  *   POST   /me/contact         { email | phone, code }          add or change email / mobile
  *   DELETE /me/contact/:field  field = email | phone            remove one (never the last)
- *   DELETE /me                 delete the account, its events, expenses and bill files
+ *   DELETE /me                 delete the account, its events, expenses, bill files and invites;
+ *                              events it only joined stay, with that person unlinked
  *
  * Email and mobile are sign-in identifiers, so changing one needs a code sent
  * to the new address first (POST /auth/otp/request). Otherwise anyone could
@@ -15,6 +16,7 @@ const express = require('express');
 const User = require('../models/User');
 const Event = require('../models/Event');
 const Expense = require('../models/Expense');
+const Invite = require('../models/Invite');
 const { requireAuth } = require('../middleware/auth');
 const { removeUpload } = require('../middleware/upload');
 const { checkOtp } = require('../utils/otp');
@@ -74,10 +76,15 @@ router.delete('/contact/:field', async (req, res) => {
 /** DELETE /me — permanently delete the account and everything it owns. */
 router.delete('/', async (req, res) => {
   const owner = req.user._id;
-  const bills = await Expense.find({ owner, bill: { $ne: null } }, { 'bill.filename': 1 }).lean();
+  const ownedIds = (await Event.find({ owner }, { _id: 1 }).lean()).map((e) => e._id);
+  // Everything I added anywhere, plus everything anyone added to my events.
+  const mine = { $or: [{ owner }, { event: { $in: ownedIds } }] };
+  const bills = await Expense.find({ ...mine, bill: { $ne: null } }, { 'bill.filename': 1 }).lean();
 
-  await Expense.deleteMany({ owner });
+  await Expense.deleteMany(mine);
+  await Invite.deleteMany({ $or: [{ event: { $in: ownedIds } }, { invitedBy: owner }] });
   await Event.deleteMany({ owner });
+  await Event.updateMany({ 'people.user': owner }, { $set: { 'people.$[p].user': null } }, { arrayFilters: [{ 'p.user': owner }] });
   await User.deleteOne({ _id: owner });
   await Promise.all(bills.map((e) => removeUpload(e.bill.filename)));
 

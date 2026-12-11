@@ -16,5 +16,5 @@ export default function NewEvent() {
     router.push(`/event/${event.id}`);
   };
 
-  return <EventForm withPeople onSubmit={create} submitLabel="Create event" />;
+  return <EventForm onSubmit={create} submitLabel="Create event" />;
 }

@@ -1,32 +1,57 @@
 /**
- * Events and their people (all routes require a session; a user only ever
- * sees their own events, anything else answers 404):
+ * Events and their people (all routes require a session). The owner sees and
+ * changes everything; a member (someone who accepted an invite, see
+ * routes/invites.js) can only read an event and add expenses. Anything else
+ * answers 404.
  *
- *   GET    /events                                 my events, newest first, with total + count
- *   POST   /events                                 { name, description?, date?, people?: [name] }
- *   GET    /events/:id                             event + summary (total, by person, by category)
+ *   GET    /events                                 my events + events I joined, newest first, with total + count
+ *   POST   /events                                 { name, description?, date? }   people join by invite only
+ *   GET    /events/:id                             event + summary (total, by person, by category)   owner, member
  *   PATCH  /events/:id                             { name?, description?, date? }
  *   DELETE /events/:id                             event, all its expenses and their bill files
  *
- *   POST   /events/:id/people                      { name, phone? }   add a person
- *   PATCH  /events/:id/people/:personId            { name?, phone? }  rename / edit
+ *   POST   /events/:id/invites                     { phone | email }  invite someone by contact alone
+ *   DELETE /events/:id/invites/:inviteId           cancel an invite that is pending or declined
+ *   PATCH  /events/:id/people/:personId            { name }           rename a person
  *   DELETE /events/:id/people/:personId            refused (409) while they have expenses
+ *
+ * Inviting: the phone/email is looked up. If an account has it, the invite
+ * shows up in that person's app (`invite.delivery = "app"`). If not, a
+ * message saying someone invited them is sent (`"message"`) and the invite
+ * waits until they sign up. An invited person is NOT in the event's people
+ * until they accept (routes/invites.js adds them then): until that, the
+ * owner only sees them in the separate `invites` list of the event response.
+ * Sending is rate limited because it can message arbitrary numbers.
  *
  * Expenses of an event are under routes/expenses.js.
  */
 const express = require('express');
+const { rateLimit } = require('express-rate-limit');
 const Event = require('../models/Event');
 const Expense = require('../models/Expense');
+const Invite = require('../models/Invite');
+const User = require('../models/User');
 const { requireAuth } = require('../middleware/auth');
 const { removeUpload } = require('../middleware/upload');
 const { eventStats, eventSummary } = require('../utils/summary');
-const { cleanText, cleanDate, assertId } = require('../utils/validate');
+const { sendInviteMessage } = require('../utils/notify');
+const { cleanText, cleanDate, cleanEmail, cleanPhone, assertId } = require('../utils/validate');
 const { badRequest, notFound, HttpError } = require('../utils/httpError');
 
 const router = express.Router();
 router.use(requireAuth);
 
 const MAX_PEOPLE = 200;
+
+const inviteLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many invites, try again in a while' },
+  // Only requests that would send an invite count; renames are free.
+  skip: (req) => !req.body?.email && !req.body?.phone,
+});
 
 /**
  * Load an event owned by the current user or throw 404.
@@ -43,54 +68,137 @@ async function loadOwnedEvent(req, id) {
 }
 
 /**
- * Validate one person's fields.
- * @param {{ name?: string, phone?: string }} input
+ * Load an event the current user owns or has joined, or throw 404.
+ * Exported for routes/expenses.js.
+ * @param {import('express').Request} req
+ * @param {string} id
+ * @returns {Promise<import('mongoose').Document>}
+ */
+async function loadAccessibleEvent(req, id) {
+  assertId(id, 'event id');
+  const event = await Event.findOne({
+    _id: id,
+    $or: [{ owner: req.user._id }, { 'people.user': req.user._id }],
+  });
+  if (!event) throw notFound('Event not found');
+  return event;
+}
+
+/**
+ * Validate one person's fields (a phone or email here is only stored; sending
+ * an invite is a separate step, see readContact).
+ * @param {{ name?: string }} input
  * @param {boolean} partial  true for PATCH (fields optional)
  */
 function cleanPerson(input = {}, partial = false) {
   const out = {};
   if (!partial || input.name !== undefined) out.name = cleanText(input.name, { field: 'Name', max: 60, required: true });
-  if (input.phone !== undefined) out.phone = cleanText(input.phone, { field: 'Phone', max: 20 });
   return out;
 }
 
-/** Answer with an event and its fresh summary. */
-async function sendEventWithSummary(res, event, status = 200) {
-  const summary = await eventSummary(event);
-  res.status(status).json({ event: event.toPublic(summary), summary });
+/**
+ * Read the optional invite target from a body: `{ email }` or `{ phone }`.
+ * @param {{ email?: string, phone?: string }} body
+ * @returns {{ field: 'email'|'phone', value: string }|null}  null when neither is given
+ */
+function readContact(body = {}) {
+  const hasEmail = Boolean(String(body.email || '').trim());
+  const hasPhone = Boolean(String(body.phone || '').trim());
+  if (hasEmail && hasPhone) throw badRequest('Provide either an email or a mobile number, not both');
+  if (hasEmail) return { field: 'email', value: cleanEmail(body.email) };
+  if (hasPhone) return { field: 'phone', value: cleanPhone(body.phone) };
+  return null;
 }
 
-/** GET /events — list with totals in one aggregation, not N queries. */
+/**
+ * Refuse an invite that makes no sense: to yourself, to someone already in
+ * the event, or a repeat of one that is still open.
+ * @param {import('express').Request} req
+ * @param {import('mongoose').Document} event
+ * @param {{ field: string, value: string }} contact
+ * @returns {Promise<import('mongoose').Document|null>}  the account that owns the contact, if any
+ */
+async function assertInvitable(req, event, contact) {
+  if (req.user[contact.field] === contact.value) throw badRequest("That's your own account");
+
+  const invitee = await User.findOne({ [contact.field]: contact.value });
+  const alreadyIn = invitee && (event.owner.equals(invitee._id) || event.people.some((p) => p.user?.equals(invitee._id)));
+  if (alreadyIn) throw new HttpError(409, 'That person is already part of this event');
+
+  const open = await Invite.exists({
+    event: event._id,
+    status: { $in: ['pending', 'accepted'] },
+    [contact.field]: contact.value,
+  });
+  if (open) throw new HttpError(409, 'An invite for this person is already open');
+  return invitee;
+}
+
+/**
+ * Record the invite and, when nobody has an account for the contact yet,
+ * message them.
+ * @param {import('express').Request} req
+ * @param {import('mongoose').Document} event
+ * @param {{ field: 'email'|'phone', value: string }} contact
+ * @param {import('mongoose').Document|null} invitee  account found by assertInvitable
+ * @returns {Promise<{ delivery: 'app'|'message', to: string }>}
+ */
+async function createInvite(req, event, contact, invitee) {
+  await Invite.create({
+    event: event._id,
+    invitedBy: req.user._id,
+    [contact.field]: contact.value,
+  });
+  if (!invitee) {
+    await sendInviteMessage(contact.field, contact.value, { inviter: req.user.name, eventName: event.name });
+  }
+  return { delivery: invitee ? 'app' : 'message', to: contact.value };
+}
+
+/**
+ * Answer with an event and its fresh summary, as seen by the current user.
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @param {import('mongoose').Document} event
+ * @param {number} [status]
+ * @param {object} [extra]  more fields for the body, e.g. `{ invite }`
+ */
+async function sendEventWithSummary(req, res, event, status = 200, extra = {}) {
+  const summary = await eventSummary(event);
+  let invites = [];
+  if (event.owner.equals(req.user._id)) {
+    const rows = await Invite.find({ event: event._id, status: { $in: ['pending', 'declined'] } }).sort({ createdAt: -1 });
+    invites = rows.map((r) => ({ id: r._id.toString(), email: r.email || null, phone: r.phone || null, status: r.status, createdAt: r.createdAt }));
+  }
+  res.status(status).json({ event: event.toPublic(summary, { userId: req.user._id }), summary, invites, ...extra });
+}
+
+/** GET /events — mine and the ones I joined, with totals in one aggregation, not N queries. */
 router.get('/', async (req, res) => {
-  const events = await Event.find({ owner: req.user._id }).sort({ date: -1, createdAt: -1 });
+  const events = await Event.find({
+    $or: [{ owner: req.user._id }, { 'people.user': req.user._id }],
+  }).sort({ date: -1, createdAt: -1 });
   const stats = await eventStats(events.map((e) => e._id));
-  res.json({ events: events.map((e) => e.toPublic(stats[e._id.toString()])) });
+  res.json({ events: events.map((e) => e.toPublic(stats[e._id.toString()], { userId: req.user._id })) });
 });
 
-/** POST /events — create an event, optionally with its first people. */
+/** POST /events — create an event; people are added later, by invite. */
 router.post('/', async (req, res) => {
   const body = req.body || {};
-  const names = Array.isArray(body.people) ? body.people : [];
-  if (names.length > MAX_PEOPLE) throw badRequest(`An event can have at most ${MAX_PEOPLE} people`);
-
   const event = await Event.create({
     owner: req.user._id,
     name: cleanText(body.name, { field: 'Event name', max: 80, required: true }),
     description: cleanText(body.description, { field: 'Description', max: 500 }),
     date: cleanDate(body.date, new Date()),
-    people: names
-      .map((n) => (typeof n === 'string' ? { name: n } : n))
-      .filter((p) => p && String(p.name || '').trim())
-      .map((p) => cleanPerson(p)),
   });
 
-  await sendEventWithSummary(res, event, 201);
+  await sendEventWithSummary(req, res, event, 201);
 });
 
-/** GET /events/:id — one event and its breakdown. */
+/** GET /events/:id — one event and its breakdown (owner or member). */
 router.get('/:id', async (req, res) => {
-  const event = await loadOwnedEvent(req, req.params.id);
-  await sendEventWithSummary(res, event);
+  const event = await loadAccessibleEvent(req, req.params.id);
+  await sendEventWithSummary(req, res, event);
 });
 
 /** PATCH /events/:id — edit the event's own fields. */
@@ -101,36 +209,48 @@ router.patch('/:id', async (req, res) => {
   if (body.description !== undefined) event.description = cleanText(body.description, { field: 'Description', max: 500 });
   if (body.date !== undefined) event.date = cleanDate(body.date, event.date);
   await event.save();
-  await sendEventWithSummary(res, event);
+  await sendEventWithSummary(req, res, event);
 });
 
-/** DELETE /events/:id — remove the event with all its expenses and bills. */
+/** DELETE /events/:id — remove the event with all its expenses, bills and invites. */
 router.delete('/:id', async (req, res) => {
   const event = await loadOwnedEvent(req, req.params.id);
   const bills = await Expense.find({ event: event._id, bill: { $ne: null } }, { 'bill.filename': 1 }).lean();
 
   await Expense.deleteMany({ event: event._id });
+  await Invite.deleteMany({ event: event._id });
   await event.deleteOne();
   await Promise.all(bills.map((e) => removeUpload(e.bill.filename)));
 
   res.status(204).end();
 });
 
-/** POST /events/:id/people — add one person. */
-router.post('/:id/people', async (req, res) => {
+/** POST /events/:id/invites — invite one person by phone or email. */
+router.post('/:id/invites', inviteLimiter, async (req, res) => {
   const event = await loadOwnedEvent(req, req.params.id);
-  if (event.people.length >= MAX_PEOPLE) throw badRequest(`An event can have at most ${MAX_PEOPLE} people`);
 
-  const person = cleanPerson(req.body);
-  const duplicate = event.people.some((p) => p.name.toLowerCase() === person.name.toLowerCase());
-  if (duplicate) throw new HttpError(409, `${person.name} is already in this event`);
+  const contact = readContact(req.body);
+  if (!contact) throw badRequest('Enter their mobile number or email to invite them');
+  const pending = await Invite.countDocuments({ event: event._id, status: 'pending' });
+  if (event.people.length + pending >= MAX_PEOPLE) throw badRequest(`An event can have at most ${MAX_PEOPLE} people`);
 
-  event.people.push(person);
-  await event.save();
-  await sendEventWithSummary(res, event, 201);
+  const invitee = await assertInvitable(req, event, contact);
+  // An old declined invite to the same contact is replaced by this one.
+  await Invite.deleteMany({ event: event._id, status: 'declined', [contact.field]: contact.value });
+  const invite = await createInvite(req, event, contact, invitee);
+  await sendEventWithSummary(req, res, event, 201, { invite });
 });
 
-/** PATCH /events/:id/people/:personId — edit a person. */
+/** DELETE /events/:id/invites/:inviteId — withdraw an invite that has not been accepted. */
+router.delete('/:id/invites/:inviteId', async (req, res) => {
+  const event = await loadOwnedEvent(req, req.params.id);
+  assertId(req.params.inviteId, 'invite id');
+  const gone = await Invite.findOneAndDelete({ _id: req.params.inviteId, event: event._id, status: { $in: ['pending', 'declined'] } });
+  if (!gone) throw notFound('Invite not found');
+  await sendEventWithSummary(req, res, event);
+});
+
+/** PATCH /events/:id/people/:personId — rename a person. */
 router.patch('/:id/people/:personId', async (req, res) => {
   const event = await loadOwnedEvent(req, req.params.id);
   assertId(req.params.personId, 'person id');
@@ -139,10 +259,10 @@ router.patch('/:id/people/:personId', async (req, res) => {
 
   Object.assign(person, cleanPerson(req.body, true));
   await event.save();
-  await sendEventWithSummary(res, event);
+  await sendEventWithSummary(req, res, event);
 });
 
-/** DELETE /events/:id/people/:personId — only people with no expenses. */
+/** DELETE /events/:id/people/:personId — only people with no expenses; also ends their access. */
 router.delete('/:id/people/:personId', async (req, res) => {
   const event = await loadOwnedEvent(req, req.params.id);
   assertId(req.params.personId, 'person id');
@@ -156,8 +276,10 @@ router.delete('/:id/people/:personId', async (req, res) => {
 
   person.deleteOne();
   await event.save();
-  await sendEventWithSummary(res, event);
+  await Invite.deleteMany({ event: event._id, personId: person._id });
+  await sendEventWithSummary(req, res, event);
 });
 
 module.exports = router;
 module.exports.loadOwnedEvent = loadOwnedEvent;
+module.exports.loadAccessibleEvent = loadAccessibleEvent;

@@ -82,11 +82,14 @@ All routes except `/health`, `/auth/*` and `/categories` need
 | DELETE | `/me/contact/:field` | remove email or phone (at least one must stay) |
 | GET / POST | `/events` | list (with totals) / create `{ name, date, description, people: [names] }` |
 | GET / PATCH / DELETE | `/events/:id` | event + summary (total, by person, by category) / edit / delete |
-| POST | `/events/:id/people` | add a person `{ name }` |
+| POST | `/events/:id/invites` | invite by `{ phone \| email }` (in-app if they have an account, else messaged); they are not in the event until they accept |
+| DELETE | `/events/:id/invites/:inviteId` | withdraw an invite that is pending or declined |
 | PATCH / DELETE | `/events/:id/people/:personId` | rename / remove (refused while they have expenses) |
+| GET | `/invites` | pending invites addressed to my email / mobile |
+| POST | `/invites/:id/accept`, `/invites/:id/decline` | answer an invite; accepting adds me to the event and grants read + add-expense access |
 | GET / POST | `/events/:id/expenses` | list (`?personId=&category=`) / add (JSON or multipart with `bill`) |
 | GET / PATCH / DELETE | `/expenses/:id` | read / edit (`removeBill=true` drops the bill) / delete |
-| GET | `/expenses/:id/bill` | the bill file (owner only) |
+| GET | `/expenses/:id/bill` | the bill file (event owner and accepted members) |
 
 Bills are JPG, PNG, WebP, HEIC or PDF up to 10 MB, stored in `backend/uploads/`
 under random names and never served publicly.

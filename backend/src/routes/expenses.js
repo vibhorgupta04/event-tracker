@@ -1,5 +1,5 @@
 /**
- * Expenses (all routes require a session and only touch the user's own data):
+ * Expenses (all routes require a session):
  *
  *   GET    /events/:eventId/expenses          ?personId=&category=   list, newest first
  *   POST   /events/:eventId/expenses          add one (JSON or multipart with a `bill` file)
@@ -7,6 +7,11 @@
  *   PATCH  /expenses/:id                      edit (JSON or multipart); `removeBill=true` drops the bill
  *   DELETE /expenses/:id                      delete it and its bill file
  *   GET    /expenses/:id/bill                 stream the bill file (needs the bearer token)
+ *
+ * Who can do what: the event owner and members of the event (people who accepted
+ * an invite) can list, read and add expenses and open bills. Changing or
+ * deleting an expense is limited to whoever added it and the event owner;
+ * anyone else gets 403, and someone outside the event gets 404.
  *
  * Body fields: title, amount, category, paidBy (a person id of the event),
  * date, notes. Amounts are positive, at most 100,000,000 and kept to the
@@ -16,26 +21,38 @@
  */
 const express = require('express');
 const Expense = require('../models/Expense');
+const Event = require('../models/Event');
 const { requireAuth } = require('../middleware/auth');
 const { uploadBill, removeUpload, uploadPath } = require('../middleware/upload');
-const { loadOwnedEvent } = require('./events');
+const { loadAccessibleEvent } = require('./events');
 const { normaliseCategory, CATEGORY_KEYS } = require('../utils/categories');
 const { cleanAmount, cleanText, cleanDate, assertId } = require('../utils/validate');
-const { badRequest, notFound } = require('../utils/httpError');
+const { badRequest, notFound, HttpError } = require('../utils/httpError');
 
 const router = express.Router();
 // Mounted at /, so auth is attached per route (unknown URLs still answer 404, not 401).
 
 /**
- * Load an expense owned by the current user or throw 404.
+ * Load an expense and its event, provided the current user owns or has joined
+ * the event (else 404). With `write`, also require that they added the
+ * expense or own the event (else 403).
  * @param {import('express').Request} req
- * @returns {Promise<import('mongoose').Document>}
+ * @param {{ write?: boolean }} [opts]
+ * @returns {Promise<{ expense: import('mongoose').Document, event: import('mongoose').Document }>}
  */
-async function loadOwnedExpense(req) {
+async function loadExpense(req, { write = false } = {}) {
   assertId(req.params.id, 'expense id');
-  const expense = await Expense.findOne({ _id: req.params.id, owner: req.user._id });
-  if (!expense) throw notFound('Expense not found');
-  return expense;
+  const expense = await Expense.findById(req.params.id);
+  const event = expense && (await Event.findOne({
+    _id: expense.event,
+    $or: [{ owner: req.user._id }, { 'people.user': req.user._id }],
+  }));
+  if (!event) throw notFound('Expense not found');
+
+  if (write && !expense.owner.equals(req.user._id) && !event.owner.equals(req.user._id)) {
+    throw new HttpError(403, 'Only the person who added this expense or the event owner can change it');
+  }
+  return { expense, event };
 }
 
 /**
@@ -57,7 +74,7 @@ function billFromFile(file) {
 
 /** GET /events/:eventId/expenses — optional filters by person and category. */
 router.get('/events/:eventId/expenses', requireAuth, async (req, res) => {
-  const event = await loadOwnedEvent(req, req.params.eventId);
+  const event = await loadAccessibleEvent(req, req.params.eventId);
   const filter = { event: event._id };
 
   if (req.query.personId) {
@@ -75,7 +92,7 @@ router.get('/events/:eventId/expenses', requireAuth, async (req, res) => {
 
 /** POST /events/:eventId/expenses — create, with an optional bill. */
 router.post('/events/:eventId/expenses', requireAuth, uploadBill, async (req, res) => {
-  const event = await loadOwnedEvent(req, req.params.eventId);
+  const event = await loadAccessibleEvent(req, req.params.eventId);
   const body = req.body || {};
   assertPerson(event, body.paidBy);
 
@@ -96,13 +113,13 @@ router.post('/events/:eventId/expenses', requireAuth, uploadBill, async (req, re
 
 /** GET /expenses/:id — one expense. */
 router.get('/expenses/:id', requireAuth, async (req, res) => {
-  const expense = await loadOwnedExpense(req);
+  const { expense } = await loadExpense(req);
   res.json({ expense: expense.toPublic() });
 });
 
 /** PATCH /expenses/:id — partial update; a new file replaces the old bill. */
 router.patch('/expenses/:id', requireAuth, uploadBill, async (req, res) => {
-  const expense = await loadOwnedExpense(req);
+  const { expense, event } = await loadExpense(req, { write: true });
   const body = req.body || {};
 
   if (body.title !== undefined) expense.title = cleanText(body.title, { field: 'Title', max: 100, required: true });
@@ -111,7 +128,6 @@ router.patch('/expenses/:id', requireAuth, uploadBill, async (req, res) => {
   if (body.date !== undefined) expense.date = cleanDate(body.date, expense.date);
   if (body.notes !== undefined) expense.notes = cleanText(body.notes, { field: 'Notes', max: 1000 });
   if (body.paidBy !== undefined) {
-    const event = await loadOwnedEvent(req, expense.event.toString());
     assertPerson(event, body.paidBy);
     expense.paidBy = body.paidBy;
   }
@@ -128,16 +144,16 @@ router.patch('/expenses/:id', requireAuth, uploadBill, async (req, res) => {
 
 /** DELETE /expenses/:id — delete the expense and its bill. */
 router.delete('/expenses/:id', requireAuth, async (req, res) => {
-  const expense = await loadOwnedExpense(req);
+  const { expense } = await loadExpense(req, { write: true });
   const bill = expense.bill?.filename;
   await expense.deleteOne();
   await removeUpload(bill);
   res.status(204).end();
 });
 
-/** GET /expenses/:id/bill — the bill file, only for its owner. */
+/** GET /expenses/:id/bill — the bill file, for the event's owner and members. */
 router.get('/expenses/:id/bill', requireAuth, async (req, res) => {
-  const expense = await loadOwnedExpense(req);
+  const { expense } = await loadExpense(req);
   if (!expense.bill) throw notFound('This expense has no bill');
 
   res.type(expense.bill.mimeType);

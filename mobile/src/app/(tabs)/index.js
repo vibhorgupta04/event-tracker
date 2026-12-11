@@ -2,12 +2,14 @@
  * Events (route: /)
  *
  *   All my events, newest first, each with its total and expense count
- *   (GET /events). A header card sums every event. Tap an event to open it;
+ *   (GET /events), including ones I joined by invite (marked "Shared"). A
+ *   banner links to pending invites (GET /invites). A header card sums every
+ *   event. Tap an event to open it;
  *   "+" creates a new one.
  */
 import { useLayoutEffect } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { Link, router, useNavigation } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/theme';
 import { useAuth } from '@/context/auth';
@@ -22,8 +24,9 @@ import { font, radius, spacing } from '@/theme';
 function EventCard({ event, currency }) {
   const { colors } = useTheme();
   return (
-    <Link href={`/event/${event.id}`} asChild>
+    <>
       <Pressable
+        onPress={() => router.push(`/event/${event.id}`)}
         style={({ pressed }) => [
           styles.eventCard,
           { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed ? 0.85 : 1 },
@@ -37,7 +40,7 @@ function EventCard({ event, currency }) {
             {event.name}
           </Text>
           <Text style={[styles.eventMeta, { color: colors.textMuted }]} numberOfLines={1}>
-            {formatDate(event.date)} · {event.people.length} {event.people.length === 1 ? 'person' : 'people'}
+            {event.role === 'member' ? 'Shared · ' : ''}{formatDate(event.date)} · {event.people.length} {event.people.length === 1 ? 'person' : 'people'}
           </Text>
         </View>
         <View style={styles.eventRight}>
@@ -47,7 +50,7 @@ function EventCard({ event, currency }) {
           </Text>
         </View>
       </Pressable>
-    </Link>
+    </>
   );
 }
 
@@ -55,6 +58,8 @@ export default function Events() {
   const { colors } = useTheme();
   const { user } = useAuth();
   const { data, error, loading, refreshing, refresh } = useRequest('/events');
+  const invitesReq = useRequest('/invites');
+  const invitesCount = invitesReq.data?.invites.length || 0;
   const events = data?.events || [];
   const grandTotal = events.reduce((sum, e) => sum + e.total, 0);
 
@@ -81,16 +86,31 @@ export default function Events() {
       keyExtractor={(e) => e.id}
       contentContainerStyle={styles.list}
       contentInsetAdjustmentBehavior="automatic"
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { refresh(); invitesReq.refresh(); }} tintColor={colors.primary} />}
       ListHeaderComponent={
-        events.length ? (
+        <>
+        {invitesCount ? (
+          <Pressable
+            onPress={() => router.push('/invites')}
+            style={[styles.invites, { backgroundColor: colors.primarySoft }]}
+            accessibilityLabel="View invites"
+          >
+            <Ionicons name="mail-unread-outline" size={20} color={colors.primary} />
+            <Text style={[styles.invitesText, { color: colors.primary }]}>
+              {invitesCount} pending {invitesCount === 1 ? 'invite' : 'invites'}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.primary} />
+          </Pressable>
+        ) : null}
+        {events.length ? (
           <Card style={styles.summary}>
             <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>
               Hi {user?.name?.split(' ')[0] || 'there'} · spent across {events.length} {events.length === 1 ? 'event' : 'events'}
             </Text>
             <Text style={[styles.summaryValue, { color: colors.text }]}>{formatMoney(grandTotal, user?.currency)}</Text>
           </Card>
-        ) : null
+        ) : null}
+        </>
       }
       renderItem={({ item }) => <EventCard event={item} currency={user?.currency} />}
       ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
@@ -108,10 +128,12 @@ export default function Events() {
 
 const styles = StyleSheet.create({
   headerBtn: { paddingHorizontal: spacing.lg },
-  list: { padding: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
+  list: { padding: spacing.lg, paddingBottom: 110, flexGrow: 1 },
+  invites: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, marginBottom: spacing.lg },
+  invitesText: { flex: 1, fontSize: font.body, fontWeight: '600' },
   summary: { padding: spacing.lg, gap: spacing.xs, marginBottom: spacing.lg },
   summaryLabel: { fontSize: font.small },
-  summaryValue: { fontSize: font.display - 4, fontWeight: '700' },
+  summaryValue: { fontSize: font.display - 6, fontWeight: '600' },
   eventCard: {
     flexDirection: 'row',
     alignItems: 'center',
