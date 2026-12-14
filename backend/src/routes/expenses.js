@@ -3,7 +3,7 @@
  *
  *   GET    /events/:eventId/expenses          ?personId=&category=   list, newest first
  *   POST   /events/:eventId/expenses          add one (JSON or multipart with a `bill` file)
- *   GET    /expenses/:id                      one expense
+ *   GET    /expenses/:id                      one expense, plus who added it (`addedBy`)
  *   PATCH  /expenses/:id                      edit (JSON or multipart); `removeBill=true` drops the bill
  *   DELETE /expenses/:id                      delete it and its bill file
  *   GET    /expenses/:id/bill                 stream the bill file (needs the bearer token)
@@ -22,6 +22,7 @@
 const express = require('express');
 const Expense = require('../models/Expense');
 const Event = require('../models/Event');
+const User = require('../models/User');
 const { requireAuth } = require('../middleware/auth');
 const { uploadBill, removeUpload, uploadPath } = require('../middleware/upload');
 const { loadAccessibleEvent } = require('./events');
@@ -64,6 +65,27 @@ function assertPerson(event, personId) {
   if (!personId) throw badRequest('Choose who paid');
   assertId(personId, 'person id');
   if (!event.people.id(personId)) throw badRequest('That person is not part of this event');
+}
+
+/**
+ * Who added an expense, for the detail screen: their name as it appears in this
+ * event (falling back to their account name if they have since left), whether
+ * that is the current user, and whether they are the same person who paid — so
+ * the app can show "Added by X" only when someone logged it for another person.
+ * @param {import('mongoose').Document} expense
+ * @param {import('mongoose').Document} event
+ * @param {import('mongoose').Document} user  the current user
+ * @returns {Promise<{ name: string, you: boolean, isPayer: boolean }>}
+ */
+async function addedByInfo(expense, event, user) {
+  const you = expense.owner.equals(user._id);
+  const person = event.people.find((p) => p.user?.equals(expense.owner));
+  let name = person?.name;
+  if (!name) {
+    const account = await User.findById(expense.owner, { name: 1 }).lean();
+    name = account?.name || 'Someone';
+  }
+  return { name, you, isPayer: Boolean(person && person._id.equals(expense.paidBy)) };
 }
 
 /** Bill metadata from multer's `req.file`, or undefined. */
@@ -111,10 +133,10 @@ router.post('/events/:eventId/expenses', requireAuth, uploadBill, async (req, re
   res.status(201).json({ expense: expense.toPublic() });
 });
 
-/** GET /expenses/:id — one expense. */
+/** GET /expenses/:id — one expense, with who added it. */
 router.get('/expenses/:id', requireAuth, async (req, res) => {
-  const { expense } = await loadExpense(req);
-  res.json({ expense: expense.toPublic() });
+  const { expense, event } = await loadExpense(req);
+  res.json({ expense: { ...expense.toPublic(), addedBy: await addedByInfo(expense, event, req.user) } });
 });
 
 /** PATCH /expenses/:id — partial update; a new file replaces the old bill. */

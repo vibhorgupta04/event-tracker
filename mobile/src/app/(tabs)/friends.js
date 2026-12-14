@@ -1,15 +1,17 @@
 /**
- * Friends (route: /friends)
+ * Friends (tab, route: /friends)
  *
  *   Everyone the current user is connected to, plus the requests waiting on
- *   either side (GET /relations):
+ *   either side and the people they've blocked (GET /relations):
  *     - Requests received: Accept (POST /relations/:id/friend/accept) or
  *       Decline (DELETE /relations/:id/friend)
  *     - Requests sent: Cancel (DELETE /relations/:id/friend)
  *     - Friends: a "..." menu to remove, block or report
+ *     - Blocked: Unblock (DELETE /relations/:id/block)
  *
- *   Reached from the Account tab. Blocking or reporting a friend removes them
- *   from this list.
+ *   A bottom tab between Events and Account. Blocking or reporting a friend
+ *   moves them off the friends list; unblocking only lifts the block and does
+ *   not restore any removed friendship.
  */
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -35,7 +37,7 @@ export default function Friends() {
 
   if (loading || (error && !data)) return <CenteredState error={error} onRetry={refresh} />;
 
-  const { friends = [], incoming = [], outgoing = [] } = data;
+  const { friends = [], incoming = [], outgoing = [], blocked = [] } = data;
 
   /** Run a request, then reload the lists. */
   const run = async (fn, failTitle) => {
@@ -49,6 +51,11 @@ export default function Friends() {
 
   const accept = (u) => run(() => api.post(`/relations/${u.id}/friend/accept`), 'Could not accept');
   const removeOrDecline = (u) => run(() => api.del(`/relations/${u.id}/friend`), 'Could not update');
+  const unblock = (u) =>
+    alert(`Unblock ${u.name || 'this person'}?`, 'They’ll be able to invite you and join your events again. Your friendship isn’t restored.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Unblock', onPress: () => run(() => api.del(`/relations/${u.id}/block`), 'Could not unblock') },
+    ]);
   const block = (u) =>
     alert(`Block ${u.name || 'this person'}?`, 'They won’t be able to invite you or join your events. Any friendship is removed.', [
       { text: 'Cancel', style: 'cancel' },
@@ -95,10 +102,10 @@ export default function Friends() {
     </View>
   );
 
-  const empty = !friends.length && !incoming.length && !outgoing.length;
+  const empty = !friends.length && !incoming.length && !outgoing.length && !blocked.length;
 
   return (
-    <FormScreen>
+    <FormScreen contentStyle={styles.content}>
       {incoming.length ? (
         <View style={styles.group}>
           <SectionTitle>Requests</SectionTitle>
@@ -147,6 +154,21 @@ export default function Friends() {
         </View>
       ) : null}
 
+      {blocked.length ? (
+        <View style={styles.group}>
+          <SectionTitle>Blocked</SectionTitle>
+          <Card>
+            {blocked.map((it, i) => (
+              <Row key={it.user.id} u={it.user} divider={i < blocked.length - 1}>
+                <Pressable hitSlop={8} onPress={() => unblock(it.user)} accessibilityLabel={`Unblock ${it.user.name || 'this person'}`}>
+                  <Text style={[styles.action, { color: colors.primary }]}>Unblock</Text>
+                </Pressable>
+              </Row>
+            ))}
+          </Card>
+        </View>
+      ) : null}
+
       {empty ? (
         <EmptyState
           icon="people-circle-outline"
@@ -159,6 +181,8 @@ export default function Friends() {
 }
 
 const styles = StyleSheet.create({
+  // Extra bottom padding clears the floating pill tab bar.
+  content: { paddingBottom: 110 },
   flex: { flex: 1 },
   group: { gap: spacing.sm },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },

@@ -1,5 +1,5 @@
 /**
- * Bottom tabs: Events (home, route "/") and Account.
+ * Bottom tabs: Events (home, route "/"), Friends and Account.
  *
  *   Uses a custom floating pill tab bar (PillTabBar) instead of the default
  *   one, so the icon, name and active highlight are fully under our control
@@ -78,6 +78,15 @@ export default function TabsLayout() {
         options={{
           title: 'Events',
           tabBarIcon: ({ color, size }) => <Ionicons name="calendar-outline" size={size} color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="friends"
+        options={{
+          title: 'Friends',
+          tabBarIcon: ({ focused, color, size }) => (
+            <Ionicons name={focused ? 'people' : 'people-outline'} size={size} color={color} />
+          ),
         }}
       />
       <Tabs.Screen

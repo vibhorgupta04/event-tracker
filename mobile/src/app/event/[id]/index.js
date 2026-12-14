@@ -106,26 +106,28 @@ export default function EventScreen() {
   const summary = eventReq.data?.summary;
   const expenses = expensesReq.data?.expenses || [];
 
-  const names = useMemo(() => Object.fromEntries((event?.people || []).map((p) => [p.id, p.name])), [event]);
+  // Map person id -> display name, with your own entry shown as "You".
+  const names = useMemo(() => Object.fromEntries((event?.people || []).map((p) => [p.id, p.you ? 'You' : p.name])), [event]);
+  const myPersonId = useMemo(() => (event?.people || []).find((p) => p.you)?.id, [event]);
   const visible = expenses.filter(
     (e) => (!personFilter || e.paidBy === personFilter) && (!categoryFilter || e.category === categoryFilter),
   );
 
-  // Header: event name plus the settings gear (owner only), which opens the
-  // management hub (edit, people, invite link, group photo, delete).
+  // Header: event name plus the settings gear. The owner gets the full
+  // management hub (edit, people, invite link, group photo, delete); a member
+  // gets their own settings (suggest an invite, leave the event).
   useLayoutEffect(() => {
     navigation.setOptions({
       title: event?.name || '',
-      headerRight: () =>
-        event?.role !== 'owner' ? null : (
-          <View style={styles.headerActions}>
-            <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/settings`)} accessibilityLabel="Event settings">
-              <Ionicons name="settings-outline" size={22} color={colors.text} />
-            </Pressable>
-          </View>
-        ),
+      headerRight: () => (
+        <View style={styles.headerActions}>
+          <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/settings`)} accessibilityLabel="Event settings">
+            <Ionicons name="settings-outline" size={22} color={colors.text} />
+          </Pressable>
+        </View>
+      ),
     });
-  }, [navigation, event?.name, event?.role, id, colors.text]);
+  }, [navigation, event?.name, id, colors.text]);
 
   const refresh = () => {
     eventReq.refresh();
@@ -145,6 +147,11 @@ export default function EventScreen() {
   // The filter for whichever breakdown is on screen, and how to clear it.
   const activeFilter = view === 'person' ? personFilter : categoryFilter;
   const clearActive = () => (view === 'person' ? setPersonFilter(null) : setCategoryFilter(null));
+
+  // Your own entry sorts first in the by-person breakdown.
+  const byPerson = [...summary.byPerson].sort(
+    (a, b) => (b.personId === myPersonId ? 1 : 0) - (a.personId === myPersonId ? 1 : 0),
+  );
 
   const activeLabels = [
     personFilter && names[personFilter],
@@ -187,7 +194,7 @@ export default function EventScreen() {
 
           {view === 'person' ? (
             <Card>
-              {summary.byPerson.map((p, i) => {
+              {byPerson.map((p, i) => {
                 const active = personFilter === p.personId;
                 return (
                   <Pressable
@@ -195,7 +202,7 @@ export default function EventScreen() {
                     onPress={() => setPersonFilter(active ? null : p.personId)}
                     style={[
                       styles.personRow,
-                      i < summary.byPerson.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+                      i < byPerson.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
                       active && { backgroundColor: colors.primarySoft },
                     ]}
                   >
@@ -203,7 +210,7 @@ export default function EventScreen() {
                     <View style={styles.flex}>
                       <View style={styles.personTop}>
                         <Text style={[styles.personName, { color: colors.text }]} numberOfLines={1}>
-                          {p.name}
+                          {names[p.personId] || p.name}
                         </Text>
                         <Text style={[styles.personAmount, { color: colors.text }]}>{formatMoney(p.total, currency)}</Text>
                       </View>

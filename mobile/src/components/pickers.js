@@ -3,13 +3,14 @@
  *
  *   <DateField label value onChange />                    native date picker
  *   <CategoryPicker value onChange />                     grid of category icons
- *   <PersonPicker people value onChange />                chips, one person
+ *   <PersonPicker people value onChange />                who paid; tap to pick in a sheet
  *
  * On Android the date picker is a system dialog opened imperatively; on iOS
  * it is the compact inline control that pops a calendar.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/theme';
@@ -181,32 +182,77 @@ export function CategoryPicker({ value, onChange }) {
   );
 }
 
-/** Pick who paid. `people` is [{ id, name }], `value` is a person id. */
+/**
+ * Pick who paid. `people` is [{ id, name, you? }], `value` is a person id.
+ * Shows the current choice as a single field — your own entry reads "You" —
+ * and tapping it opens a bottom sheet of everyone to pick a different payer.
+ * "You" is always listed first.
+ */
 export function PersonPicker({ people, value, onChange, label = 'Paid by' }) {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const [open, setOpen] = useState(false);
+
+  // Your own entry sorts first and reads "You" throughout this picker.
+  const ordered = [...people].sort((a, b) => (b.you ? 1 : 0) - (a.you ? 1 : 0));
+  const nameOf = (p) => (p.you ? 'You' : p.name);
+  const selected = people.find((p) => p.id === value) || null;
+
+  const choose = (p) => {
+    onChange(p.id);
+    setOpen(false);
+  };
+
   return (
     <View style={styles.field}>
       <Text style={[styles.label, { color: colors.textMuted }]}>{label}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-        {people.map((p) => {
-          const selected = p.id === value;
-          return (
-            <Pressable
-              key={p.id}
-              accessibilityRole="radio"
-              accessibilityState={{ selected }}
-              onPress={() => onChange(p.id)}
-              style={[
-                styles.chip,
-                { backgroundColor: selected ? colors.primarySoft : colors.surface, borderColor: selected ? colors.primary : colors.border },
-              ]}
-            >
-              <Avatar name={p.name} size={24} />
-              <Text style={[styles.chipText, { color: selected ? colors.text : colors.textMuted }]}>{p.name}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      <Pressable
+        onPress={() => setOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel={selected ? `${label}: ${nameOf(selected)}. Tap to change.` : 'Choose who paid'}
+        style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}
+      >
+        {selected ? (
+          <>
+            <Avatar name={selected.name} size={24} />
+            <Text style={[styles.value, { color: colors.text }]} numberOfLines={1}>{nameOf(selected)}</Text>
+          </>
+        ) : (
+          <Text style={[styles.value, { color: colors.textFaint }]}>Choose who paid</Text>
+        )}
+        <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
+      </Pressable>
+
+      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)} statusBarTranslucent>
+        {/* Tap the backdrop to dismiss; the inner Pressable swallows taps on the sheet. */}
+        <Pressable style={[styles.overlay, { backgroundColor: colors.overlay }]} onPress={() => setOpen(false)}>
+          <Pressable
+            style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.border, paddingBottom: insets.bottom + spacing.sm }]}
+            onPress={() => {}}
+          >
+            <View style={[styles.handle, { backgroundColor: colors.border }]} />
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>{label}</Text>
+            <ScrollView style={styles.sheetList} bounces={false}>
+              {ordered.map((p) => {
+                const isSel = p.id === value;
+                return (
+                  <Pressable
+                    key={p.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: isSel }}
+                    onPress={() => choose(p)}
+                    style={({ pressed }) => [styles.personRow, pressed && { backgroundColor: colors.surfaceAlt }]}
+                  >
+                    <Avatar name={p.name} size={32} />
+                    <Text style={[styles.personName, { color: colors.text }]} numberOfLines={1}>{nameOf(p)}</Text>
+                    {isSel ? <Ionicons name="checkmark" size={20} color={colors.primary} /> : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -237,16 +283,29 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   catLabel: { fontSize: font.caption, fontWeight: '500' },
-  chips: { gap: spacing.sm, paddingVertical: 2 },
-  chip: {
+  // "Paid by" selector: the field shows the current payer; the sheet lists everyone.
+  overlay: { flex: 1, justifyContent: 'flex-end' },
+  sheet: {
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
+    borderTopLeftRadius: radius.lg + 6,
+    borderTopRightRadius: radius.lg + 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingTop: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    overflow: 'hidden',
+  },
+  handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: radius.pill, marginBottom: spacing.sm },
+  sheetTitle: { fontSize: font.title, fontWeight: '700', textAlign: 'center', paddingVertical: spacing.sm },
+  sheetList: { maxHeight: 340 },
+  personRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingLeft: spacing.xs,
-    paddingRight: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.pill,
-    borderWidth: 1,
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
   },
-  chipText: { fontSize: font.small, fontWeight: '500' },
+  personName: { flex: 1, fontSize: font.body, fontWeight: '500' },
 });

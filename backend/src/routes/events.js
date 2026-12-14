@@ -1,8 +1,8 @@
 /**
  * Events and their people (all routes require a session). The owner sees and
  * changes everything; a member (someone who accepted an invite, see
- * routes/invites.js) can only read an event and add expenses. Anything else
- * answers 404.
+ * routes/invites.js) can read an event, add expenses, suggest someone to
+ * invite (the owner approves it) and leave the event. Anything else answers 404.
  *
  *   GET    /events                                 my events + events I joined, newest first, with total + count
  *   POST   /events                                 { name, description?, date? }   people join by invite only
@@ -18,10 +18,12 @@
  *   DELETE /events/:id/invite-link                 revoke the invite link
  *   POST   /events/join                            { token }   join the event the link points to
  *
- *   POST   /events/:id/invites                     { phone | email }  invite someone by contact alone
- *   DELETE /events/:id/invites/:inviteId           cancel an invite that is pending or declined
+ *   POST   /events/:id/invites                     { phone | email }  owner invites; a member suggests (status proposed)
+ *   POST   /events/:id/invites/:inviteId/approve   owner turns a member's suggestion into a live invite
+ *   DELETE /events/:id/invites/:inviteId           owner cancels any open invite; a member cancels their own suggestion
  *   PATCH  /events/:id/people/:personId            { name }           rename a person
  *   DELETE /events/:id/people/:personId            refused (409) while they have expenses
+ *   POST   /events/:id/leave                        a member leaves; their past spending stays in the event
  *
  * Invite link: anyone signed in who opens the link (and has an account) is
  * added as one of the event's people via POST /events/join, exactly like
@@ -161,7 +163,7 @@ async function assertInvitable(req, event, contact) {
 
   const open = await Invite.exists({
     event: event._id,
-    status: { $in: ['pending', 'accepted'] },
+    status: { $in: ['proposed', 'pending', 'accepted'] },
     [contact.field]: contact.value,
   });
   if (open) throw new HttpError(409, 'An invite for this person is already open');
@@ -199,11 +201,29 @@ async function createInvite(req, event, contact, invitee) {
  */
 async function sendEventWithSummary(req, res, event, status = 200, extra = {}) {
   const summary = await eventSummary(event);
-  let invites = [];
-  if (event.owner.equals(req.user._id)) {
-    const rows = await Invite.find({ event: event._id, status: { $in: ['pending', 'declined'] } }).sort({ createdAt: -1 });
-    invites = rows.map((r) => ({ id: r._id.toString(), email: r.email || null, phone: r.phone || null, status: r.status, createdAt: r.createdAt }));
-  }
+  const isOwner = event.owner.equals(req.user._id);
+
+  // The owner sees every open invite (including members' suggestions to approve);
+  // a member sees only the suggestions they themselves made.
+  const query = isOwner
+    ? { event: event._id, status: { $in: ['proposed', 'pending', 'declined'] } }
+    : { event: event._id, invitedBy: req.user._id, status: { $in: ['proposed', 'pending', 'declined'] } };
+  const rows = await Invite.find(query).sort({ createdAt: -1 });
+
+  // Name whoever suggested each proposed invite, so the owner knows who to thank.
+  const proposerIds = rows.filter((r) => r.status === 'proposed').map((r) => r.invitedBy);
+  const proposers = proposerIds.length ? await User.find({ _id: { $in: proposerIds } }, { name: 1 }).lean() : [];
+  const nameById = new Map(proposers.map((u) => [u._id.toString(), u.name]));
+
+  const invites = rows.map((r) => ({
+    id: r._id.toString(),
+    email: r.email || null,
+    phone: r.phone || null,
+    status: r.status,
+    createdAt: r.createdAt,
+    ...(r.status === 'proposed' ? { suggestedBy: nameById.get(r.invitedBy.toString()) || 'A member' } : {}),
+  }));
+
   res.status(status).json({ event: event.toPublic(summary, { userId: req.user._id }), summary, invites, ...extra });
 }
 
@@ -357,27 +377,71 @@ router.post('/join', async (req, res) => {
   res.json({ eventId: event._id.toString() });
 });
 
-/** POST /events/:id/invites — invite one person by phone or email. */
+/**
+ * POST /events/:id/invites — the owner invites someone straight away; a member
+ * only suggests the contact (status `proposed`) for the owner to approve. In
+ * both cases the invitee is not contacted until the invite is `pending`.
+ */
 router.post('/:id/invites', inviteLimiter, async (req, res) => {
-  const event = await loadOwnedEvent(req, req.params.id);
+  const event = await loadAccessibleEvent(req, req.params.id);
+  const isOwner = event.owner.equals(req.user._id);
 
   const contact = readContact(req.body);
   if (!contact) throw badRequest('Enter their mobile number or email to invite them');
-  const pending = await Invite.countDocuments({ event: event._id, status: 'pending' });
-  if (event.people.length + pending >= MAX_PEOPLE) throw badRequest(`An event can have at most ${MAX_PEOPLE} people`);
+  const openCount = await Invite.countDocuments({ event: event._id, status: { $in: ['proposed', 'pending'] } });
+  if (event.people.length + openCount >= MAX_PEOPLE) throw badRequest(`An event can have at most ${MAX_PEOPLE} people`);
 
   const invitee = await assertInvitable(req, event, contact);
   // An old declined invite to the same contact is replaced by this one.
   await Invite.deleteMany({ event: event._id, status: 'declined', [contact.field]: contact.value });
+
+  if (!isOwner) {
+    // A member can only suggest; nobody is contacted until the owner approves.
+    await Invite.create({ event: event._id, invitedBy: req.user._id, status: 'proposed', [contact.field]: contact.value });
+    return sendEventWithSummary(req, res, event, 201, { invite: { delivery: 'proposed', to: contact.value } });
+  }
+
   const invite = await createInvite(req, event, contact, invitee);
   await sendEventWithSummary(req, res, event, 201, { invite });
 });
 
-/** DELETE /events/:id/invites/:inviteId — withdraw an invite that has not been accepted. */
-router.delete('/:id/invites/:inviteId', async (req, res) => {
+/** POST /events/:id/invites/:inviteId/approve — owner turns a member's suggestion into a live invite. */
+router.post('/:id/invites/:inviteId/approve', async (req, res) => {
   const event = await loadOwnedEvent(req, req.params.id);
   assertId(req.params.inviteId, 'invite id');
-  const gone = await Invite.findOneAndDelete({ _id: req.params.inviteId, event: event._id, status: { $in: ['pending', 'declined'] } });
+  const invite = await Invite.findOne({ _id: req.params.inviteId, event: event._id, status: 'proposed' });
+  if (!invite) throw notFound('Suggestion not found');
+
+  // Re-check: the person may have joined or a block may have appeared since.
+  const contact = invite.email ? { field: 'email', value: invite.email } : { field: 'phone', value: invite.phone };
+  const invitee = await User.findOne({ [contact.field]: contact.value });
+  const alreadyIn = invitee && (event.owner.equals(invitee._id) || event.people.some((p) => p.user?.equals(invitee._id)));
+  if (alreadyIn) {
+    await invite.deleteOne();
+    throw new HttpError(409, 'That person is already part of this event');
+  }
+  if (invitee && (await areBlocked(req.user._id, invitee._id))) {
+    throw new HttpError(409, 'You can’t invite this person while a block is in place');
+  }
+
+  invite.status = 'pending';
+  await invite.save();
+  if (!invitee) await sendInviteMessage(contact.field, contact.value, { inviter: req.user.name, eventName: event.name });
+  await sendEventWithSummary(req, res, event);
+});
+
+/**
+ * DELETE /events/:id/invites/:inviteId — the owner withdraws any open invite or
+ * rejects a suggestion; a member may cancel a suggestion they made themselves.
+ */
+router.delete('/:id/invites/:inviteId', async (req, res) => {
+  const event = await loadAccessibleEvent(req, req.params.id);
+  assertId(req.params.inviteId, 'invite id');
+  const isOwner = event.owner.equals(req.user._id);
+  const filter = isOwner
+    ? { _id: req.params.inviteId, event: event._id, status: { $in: ['proposed', 'pending', 'declined'] } }
+    : { _id: req.params.inviteId, event: event._id, invitedBy: req.user._id, status: 'proposed' };
+  const gone = await Invite.findOneAndDelete(filter);
   if (!gone) throw notFound('Invite not found');
   await sendEventWithSummary(req, res, event);
 });
@@ -411,6 +475,30 @@ router.delete('/:id/people/:personId', async (req, res) => {
   await event.save();
   await Invite.deleteMany({ event: event._id, personId: person._id });
   await sendEventWithSummary(req, res, event);
+});
+
+/**
+ * POST /events/:id/leave — a member removes themselves from the event. If they
+ * have logged spending it stays in the event's history (their account link is
+ * dropped, so their access ends and the event leaves their list); otherwise the
+ * person record is removed outright. The owner cannot leave their own event.
+ */
+router.post('/:id/leave', async (req, res) => {
+  const event = await loadAccessibleEvent(req, req.params.id);
+  if (event.owner.equals(req.user._id)) throw badRequest('You own this event. Delete it instead of leaving.');
+
+  const person = event.people.find((p) => p.user?.equals(req.user._id));
+  if (!person) throw notFound('You are not part of this event');
+
+  const used = await Expense.countDocuments({ event: event._id, paidBy: person._id });
+  if (used > 0) person.user = null; // keep their spending in the group's history
+  else person.deleteOne();
+  await event.save();
+
+  // Drop any suggestions they had waiting for approval.
+  await Invite.deleteMany({ event: event._id, invitedBy: req.user._id, status: 'proposed' });
+
+  res.status(204).end();
 });
 
 module.exports = router;
