@@ -179,7 +179,7 @@ export default function People() {
                     <Text style={[styles.meta, { color: colors.textMuted }]}>
                       {formatMoney(stats?.total || 0, user?.currency)} · {stats?.count || 0} {stats?.count === 1 ? 'expense' : 'expenses'}
                     </Text>
-                    {p.joined ? <Text style={[styles.meta, styles.badge, { color: colors.primary }]}>{p.you ? 'You' : 'Joined'}</Text> : null}
+                    {/* {p.joined ? <Text style={[styles.meta, styles.badge, { color: colors.primary }]}>{p.you ? 'You' : 'Joined'}</Text> : null} */}
                   </View>
                 </>
               );
@@ -200,9 +200,9 @@ export default function People() {
                   accessibilityLabel={`${p.name} settings`}
                 >
                   {body}
-                  <Pressable hitSlop={10} onPress={() => openMenu(p)} accessibilityLabel={`More options for ${p.name}`} style={styles.menuBtn}>
+                  {/* <Pressable hitSlop={10} onPress={() => openMenu(p)} accessibilityLabel={`More options for ${p.name}`} style={styles.menuBtn}>
                     <Ionicons name="ellipsis-vertical" size={20} color={colors.textMuted} />
-                  </Pressable>
+                  </Pressable> */}
                 </Pressable>
               );
             })}
