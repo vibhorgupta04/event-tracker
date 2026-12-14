@@ -5,7 +5,7 @@
  *   into two guarded groups with Stack.Protected:
  *
  *     signed out   sign-in, verify
- *     signed in    (tabs) [Events, Account], invites, event/*, expense/*, profile, appearance
+ *     signed in    (tabs) [Events, Friends, Account], invites, event/*, expense/*, profile, appearance
  *
  *   join/:token (an invite link) sits outside both guards so it can capture the
  *   token whether or not the visitor is signed in.
@@ -119,7 +119,6 @@ function RootStack() {
           <Stack.Screen name="event/[id]/people" options={{ title: 'People' }} />
           <Stack.Screen name="event/[id]/member/[personId]" options={{ title: 'Member settings' }} />
           <Stack.Screen name="event/[id]/settings" options={{ title: 'Event settings' }} />
-          <Stack.Screen name="friends" options={{ title: 'Friends' }} />
           <Stack.Screen name="expense/new" options={{ title: 'Add expense', presentation: 'modal' }} />
           <Stack.Screen name="expense/[id]/index" options={{ title: 'Expense' }} />
           <Stack.Screen name="expense/[id]/edit" options={{ title: 'Edit expense' }} />

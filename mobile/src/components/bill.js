@@ -12,7 +12,7 @@
  *   Stored bills are served by GET /expenses/:id/bill, which needs the
  *   bearer token, so BillImage passes it as a header.
  */
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -30,12 +30,64 @@ export function BillImage({ bill, style, contentFit = 'cover' }) {
   return <Image source={source} style={style} contentFit={contentFit} transition={150} />;
 }
 
+/** File extension -> MIME type, used on web when the browser reports none. */
+const EXT_MIME = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  pdf: 'application/pdf',
+};
+
+/**
+ * Best-effort MIME type for a web File. Browsers leave `file.type` empty for
+ * some files (notably iPhone HEIC), so fall back to the extension, then JPEG.
+ * @param {File} file
+ * @returns {string}
+ */
+function mimeOf(file) {
+  if (file.type) return file.type;
+  const ext = file.name.split('.').pop()?.toLowerCase();
+  return (ext && EXT_MIME[ext]) || 'image/jpeg';
+}
+
+/**
+ * Web picker: open a native file dialog directly. We bypass expo-image-picker
+ * on web because it throws on files whose MIME the browser reports as empty,
+ * and because the upload needs the real File object (see expense-form).
+ * @param {'camera'|'library'} from
+ * @returns {Promise<object|null>}
+ */
+function pickBillWeb(from) {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*,application/pdf';
+    if (from === 'camera') input.capture = 'environment'; // opens the camera on mobile web; ignored on desktop
+    input.addEventListener('change', () => {
+      const picked = input.files?.[0];
+      if (!picked) return resolve(null);
+      // Re-tag the blob with a known MIME so the multipart part carries a
+      // Content-Type the backend's file filter accepts.
+      const mimeType = mimeOf(picked);
+      const file = picked.type === mimeType ? picked : new File([picked], picked.name, { type: mimeType });
+      resolve({ local: true, uri: URL.createObjectURL(file), name: file.name, mimeType, file });
+    });
+    input.addEventListener('cancel', () => resolve(null));
+    input.click();
+  });
+}
+
 /**
  * Ask permission and open the camera or the photo library.
  * @param {'camera'|'library'} from
  * @returns {Promise<object|null>}  the picked bill, or null if cancelled
  */
 async function pickBill(from) {
+  if (Platform.OS === 'web') return pickBillWeb(from);
+
   const permission =
     from === 'camera'
       ? await ImagePicker.requestCameraPermissionsAsync()

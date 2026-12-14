@@ -27,6 +27,15 @@ export function formatDate(value) {
 }
 
 /**
+ * Long date, e.g. "14 December 2026".
+ * @param {string|Date} value
+ */
+export function formatDateLong(value) {
+  if (!value) return '';
+  return new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/**
  * Up to two initials from a name, for avatars: "Asha Rao" -> "AR".
  * @param {string} name
  */

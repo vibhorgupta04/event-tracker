@@ -48,7 +48,10 @@ function toFormData(values, initialBill) {
   fd.append('notes', values.notes.trim());
 
   if (values.bill?.local) {
-    fd.append('bill', { uri: values.bill.uri, name: values.bill.name, type: values.bill.mimeType });
+    // On web the picker gives us a real File; on native, the { uri, name, type }
+    // shape React Native's FormData expects.
+    if (values.bill.file) fd.append('bill', values.bill.file, values.bill.name);
+    else fd.append('bill', { uri: values.bill.uri, name: values.bill.name, type: values.bill.mimeType });
   } else if (!values.bill && initialBill) {
     fd.append('removeBill', 'true');
   }
@@ -61,7 +64,9 @@ export function ExpenseForm({ people, currency = 'INR', initial, onSubmit, submi
     title: initial?.title || '',
     amount: initial ? String(initial.amount) : '',
     category: initial?.category || DEFAULT_CATEGORY,
-    paidBy: initial?.paidBy || (people.length === 1 ? people[0].id : null),
+    // New expenses default to "you" (the person tied to the current account);
+    // fall back to the only person, else leave it for the user to choose.
+    paidBy: initial?.paidBy || people.find((p) => p.you)?.id || (people.length === 1 ? people[0].id : null),
     date: initial?.date ? new Date(initial.date) : new Date(),
     notes: initial?.notes || '',
     bill: initial?.bill || null,

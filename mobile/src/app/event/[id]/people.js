@@ -57,6 +57,8 @@ export default function People() {
   const { event, summary } = data;
   const invites = data.invites || [];
   const totals = Object.fromEntries(summary.byPerson.map((p) => [p.personId, p]));
+  // Your own entry sorts first and reads "You" in the list below.
+  const people = [...event.people].sort((a, b) => (b.you ? 1 : 0) - (a.you ? 1 : 0));
 
   /** Invite the typed contact. */
   const add = async () => {
@@ -79,12 +81,21 @@ export default function People() {
     }
   };
 
-  /** Withdraw an invite that has not been accepted. */
+  /** Withdraw an invite that has not been accepted (or reject a member's suggestion). */
   const cancelInvite = async (invite) => {
     try {
       setData(await api.del(`/events/${id}/invites/${invite.id}`));
     } catch (err) {
       alert('Could not cancel', err.message);
+    }
+  };
+
+  /** Approve a member's suggested invite so it goes out (POST .../approve). */
+  const approveInvite = async (invite) => {
+    try {
+      setData(await api.post(`/events/${id}/invites/${invite.id}/approve`));
+    } catch (err) {
+      alert('Could not approve', err.message);
     }
   };
 
@@ -152,30 +163,45 @@ export default function People() {
                 <View style={styles.flex}>
                   <Text style={[styles.name, { color: colors.text }]}>{inv.email || inv.phone}</Text>
                   <Text style={[styles.meta, styles.badge, { color: inv.status === 'declined' ? colors.danger : colors.textMuted }]}>
-                    {inv.status === 'declined' ? 'Declined' : 'Waiting to accept'}
+                    {inv.status === 'declined'
+                      ? 'Declined'
+                      : inv.status === 'proposed'
+                        ? `Suggested by ${inv.suggestedBy || 'a member'}`
+                        : 'Waiting to accept'}
                   </Text>
                 </View>
-                <Pressable hitSlop={8} onPress={() => cancelInvite(inv)} accessibilityLabel="Cancel invite">
-                  <Ionicons name="close-circle-outline" size={26} color={colors.textFaint} />
-                </Pressable>
+                {inv.status === 'proposed' ? (
+                  <>
+                    <Pressable hitSlop={8} onPress={() => approveInvite(inv)} accessibilityLabel="Approve invite">
+                      <Ionicons name="checkmark-circle" size={26} color={colors.primary} />
+                    </Pressable>
+                    <Pressable hitSlop={8} onPress={() => cancelInvite(inv)} accessibilityLabel="Reject invite">
+                      <Ionicons name="close-circle-outline" size={26} color={colors.textFaint} />
+                    </Pressable>
+                  </>
+                ) : (
+                  <Pressable hitSlop={8} onPress={() => cancelInvite(inv)} accessibilityLabel="Cancel invite">
+                    <Ionicons name="close-circle-outline" size={26} color={colors.textFaint} />
+                  </Pressable>
+                )}
               </View>
             ))}
           </Card>
         </View>
       ) : null}
 
-      {event.people.length ? (
+      {people.length ? (
         <View style={styles.group}>
-          <SectionTitle>{event.people.length} {event.people.length === 1 ? 'person' : 'people'}</SectionTitle>
+          <SectionTitle>{people.length} {people.length === 1 ? 'person' : 'people'}</SectionTitle>
           <Card>
-            {event.people.map((p, i) => {
+            {people.map((p, i) => {
               const stats = totals[p.id];
-              const divider = i < event.people.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border };
+              const divider = i < people.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border };
               const body = (
                 <>
                   <Avatar name={p.name} size={36} />
                   <View style={styles.flex}>
-                    <Text style={[styles.name, { color: colors.text }]}>{p.name}</Text>
+                    <Text style={[styles.name, { color: colors.text }]}>{p.you ? 'You' : p.name}</Text>
                     <Text style={[styles.meta, { color: colors.textMuted }]}>
                       {formatMoney(stats?.total || 0, user?.currency)} · {stats?.count || 0} {stats?.count === 1 ? 'expense' : 'expenses'}
                     </Text>

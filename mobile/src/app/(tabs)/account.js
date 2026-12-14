@@ -66,7 +66,6 @@ export default function Account() {
         <SectionTitle>Settings</SectionTitle>
         <Card>
           <ListRow icon="person-outline" title="Profile" subtitle="Name, email, mobile, currency" onPress={() => router.push('/profile')} />
-          <ListRow icon="people-outline" title="Friends" subtitle="Requests, friends, blocked" onPress={() => router.push('/friends')} />
           <ListRow
             icon="contrast-outline"
             title="Appearance"

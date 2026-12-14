@@ -290,6 +290,66 @@ async function run() {
     check('member can delete own expense -> 204', bDelOwn.status === 204);
   }
 
+  // ---------- MEMBER SUGGESTIONS + LEAVE ----------
+  section('Member suggestions and leaving');
+  {
+    // A fresh event with B as a member, kept separate so other sections are unaffected.
+    const ev = await api('POST', '/events', { token: tokenA, json: { name: 'Road trip' } });
+    const evId = ev.body.event.id;
+    await api('POST', `/events/${evId}/invites`, { token: tokenA, json: { email: emailB } });
+    const bInv = await api('GET', '/invites', { token: tokenB });
+    const bInviteId = bInv.body.invites.find((i) => i.eventId === evId)?.id;
+    await api('POST', `/invites/${bInviteId}/accept`, { token: tokenB });
+
+    // Member suggests a contact: nobody is invited yet, it waits for the owner.
+    const suggest = await api('POST', `/events/${evId}/invites`, { token: tokenB, json: { email: emailC } });
+    check('member suggestion -> 201 delivery proposed', suggest.status === 201 && suggest.body.invite.delivery === 'proposed', JSON.stringify(suggest.body));
+    check('member sees their own suggestion', suggest.body.invites.some((i) => i.status === 'proposed' && i.email === emailC));
+
+    const aView = await api('GET', `/events/${evId}`, { token: tokenA });
+    const proposed = aView.body.invites.find((i) => i.status === 'proposed' && i.email === emailC);
+    check('owner sees suggestion with suggestedBy', !!proposed && typeof proposed.suggestedBy === 'string', JSON.stringify(aView.body.invites));
+
+    const dupSuggest = await api('POST', `/events/${evId}/invites`, { token: tokenB, json: { email: emailC } });
+    check('duplicate suggestion -> 409', dupSuggest.status === 409);
+
+    const bApprove = await api('POST', `/events/${evId}/invites/${proposed.id}/approve`, { token: tokenB });
+    check('member cannot approve -> 404', bApprove.status === 404);
+
+    const approve = await api('POST', `/events/${evId}/invites/${proposed.id}/approve`, { token: tokenA });
+    check('owner approves suggestion -> 200', approve.status === 200);
+    check('approved suggestion is now pending', approve.body.invites.find((i) => i.id === proposed.id)?.status === 'pending');
+
+    // Member with spending leaves: their person stays as history, access ends.
+    const bView2 = await api('GET', `/events/${evId}`, { token: tokenB });
+    const bPersonId = bView2.body.event.people.find((p) => p.you)?.id;
+    const fuel = await api('POST', `/events/${evId}/expenses`, { token: tokenB, json: { title: 'Fuel', amount: 500, category: 'transportation', paidBy: bPersonId } });
+
+    // Who added an expense is tracked: owner logs one on the member's behalf.
+    const onBehalf = await api('POST', `/events/${evId}/expenses`, { token: tokenA, json: { title: 'Snacks', amount: 120, category: 'transportation', paidBy: bPersonId } });
+    const obA = await api('GET', `/expenses/${onBehalf.body.expense.id}`, { token: tokenA });
+    check('addedBy present, you=true for the adder', obA.body.expense.addedBy?.you === true, JSON.stringify(obA.body.expense.addedBy));
+    check('added for another -> isPayer=false', obA.body.expense.addedBy?.isPayer === false);
+    const obB = await api('GET', `/expenses/${onBehalf.body.expense.id}`, { token: tokenB });
+    check('payer sees it was added by someone else', obB.body.expense.addedBy?.you === false && obB.body.expense.addedBy?.isPayer === false);
+    const selfPaid = await api('GET', `/expenses/${fuel.body.expense.id}`, { token: tokenB });
+    check('self-logged expense -> isPayer=true', selfPaid.body.expense.addedBy?.isPayer === true, JSON.stringify(selfPaid.body.expense.addedBy));
+
+    const ownerLeave = await api('POST', `/events/${evId}/leave`, { token: tokenA });
+    check('owner cannot leave own event -> 400', ownerLeave.status === 400, JSON.stringify(ownerLeave.body));
+
+    const leave = await api('POST', `/events/${evId}/leave`, { token: tokenB });
+    check('member leaves -> 204', leave.status === 204);
+    const bGone = await api('GET', `/events/${evId}`, { token: tokenB });
+    check('left member loses access -> 404', bGone.status === 404);
+    const aAfter = await api('GET', `/events/${evId}`, { token: tokenA });
+    const leftPerson = aAfter.body.event.people.find((p) => p.id === bPersonId);
+    check('left member kept as history (unlinked)', !!leftPerson && leftPerson.joined === false, JSON.stringify(aAfter.body.event.people));
+    check('their spending stays in the total', aAfter.body.summary.total >= 500);
+
+    await api('DELETE', `/events/${evId}`, { token: tokenA });
+  }
+
   // ---------- DECLINE + WITHDRAW ----------
   section('Decline and withdraw invites');
   {
@@ -496,6 +556,8 @@ async function run() {
     check('B sees blocked_by', st3.body.status === 'blocked_by');
     const bRel2 = await api('GET', '/relations', { token: tokenB });
     check('block removed the friendship', !bRel2.body.friends.some((x) => x.user.id === meA));
+    const aRelBlocked = await api('GET', '/relations', { token: tokenA });
+    check('A sees B in blocked list', aRelBlocked.body.blocked.some((x) => x.user.id === bUserId), JSON.stringify(aRelBlocked.body.blocked));
 
     const ev2 = await api('POST', '/events', { token: tokenA, json: { name: 'Blocked invite test' } });
     const inviteBlocked = await api('POST', `/events/${ev2.body.event.id}/invites`, { token: tokenA, json: { email: emailB } });
@@ -508,6 +570,8 @@ async function run() {
 
     const unb = await api('DELETE', `/relations/${bUserId}/block`, { token: tokenA });
     check('A unblocks -> none', unb.status === 200 && unb.body.status === 'none');
+    const aRelUnblocked = await api('GET', '/relations', { token: tokenA });
+    check('unblock clears the blocked list', !aRelUnblocked.body.blocked.some((x) => x.user.id === bUserId));
 
     const badReason = await api('POST', `/relations/${bUserId}/report`, { token: tokenA, json: { reason: 'nope' } });
     check('report bad reason -> 400', badReason.status === 400);

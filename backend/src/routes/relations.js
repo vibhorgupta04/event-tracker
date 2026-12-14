@@ -96,13 +96,16 @@ async function loadOther(req) {
   return other;
 }
 
-/** GET /relations — the Friends screen: accepted friends and both request queues. */
+/** GET /relations — the Friends screen: friends, both request queues, and who I've blocked. */
 router.get('/', async (req, res) => {
   const me = req.user._id;
   const rows = await Friendship.find({ $or: [{ userA: me }, { userB: me }] }).sort({ updatedAt: -1 });
+  const blocks = await Block.find({ blocker: me }).sort({ updatedAt: -1 });
 
+  // Load every other account referenced by a friendship or a block in one query.
   const otherIdOf = (fr) => (fr.userA.equals(me) ? fr.userB : fr.userA);
-  const users = await User.find({ _id: { $in: rows.map(otherIdOf) } });
+  const ids = [...rows.map(otherIdOf), ...blocks.map((b) => b.blocked)];
+  const users = await User.find({ _id: { $in: ids } });
   const byId = new Map(users.map((u) => [u._id.toString(), u]));
   const shape = (fr) => ({ user: publicUser(byId.get(otherIdOf(fr).toString())), since: fr.updatedAt });
 
@@ -110,6 +113,7 @@ router.get('/', async (req, res) => {
     friends: rows.filter((r) => r.status === 'accepted').map(shape),
     incoming: rows.filter((r) => r.status === 'pending' && !r.requester.equals(me)).map(shape),
     outgoing: rows.filter((r) => r.status === 'pending' && r.requester.equals(me)).map(shape),
+    blocked: blocks.map((b) => ({ user: publicUser(byId.get(b.blocked.toString())), since: b.updatedAt })),
   });
 });
 
