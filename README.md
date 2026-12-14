@@ -67,6 +67,22 @@ To go live, send the code from `deliver()` in
 [backend/src/utils/otp.js](backend/src/utils/otp.js) with a provider (Twilio,
 MSG91, AWS SES, SMTP…) and set `NODE_ENV=production`.
 
+## Tests
+
+An end-to-end API test drives a running server over HTTP through the whole
+story — sign-in, events, expenses with a bill upload, the invite/accept/
+decline flow, owner-vs-member permissions, and account deletion — and cleans
+up after itself. Point it at a **throwaway/test database**, not real data:
+
+```bash
+cd backend
+npm run dev            # terminal 1
+npm run test:e2e       # terminal 2 (set BASE=http://host:port to target another server)
+```
+
+It exits non-zero if any assertion fails. See
+[backend/test/e2e.mjs](backend/test/e2e.mjs).
+
 ## API
 
 All routes except `/health`, `/auth/*` and `/categories` need

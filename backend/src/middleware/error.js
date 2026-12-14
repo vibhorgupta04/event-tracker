@@ -3,9 +3,10 @@
  *
  *   The last two middlewares in the app. `notFoundHandler` answers unknown
  *   routes; `errorHandler` turns every thrown error into `{ error: message }`.
- *   HttpErrors keep their status and message; multer, Mongoose validation and
- *   duplicate-key errors become readable 400/409s; anything else is logged
- *   and answered as a generic 500 so internals never reach the client.
+ *   HttpErrors keep their status and message; multer, Mongoose validation,
+ *   duplicate-key and malformed / oversized JSON-body errors become readable
+ *   400/409/413s; anything else is logged and answered as a generic 500 so
+ *   internals never reach the client.
  */
 const multer = require('multer');
 const mongoose = require('mongoose');
@@ -41,6 +42,8 @@ function errorHandler(err, req, res, _next) {
   }
 
   if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Malformed JSON body' });
+
+  if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large' });
 
   console.error('[error]', err);
   return res.status(500).json({ error: 'Something went wrong. Please try again.' });
