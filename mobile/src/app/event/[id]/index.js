@@ -20,6 +20,7 @@ import { useAuth } from '@/context/auth';
 import { useRequest } from '@/hooks/use-request';
 import { Button } from '@/components/button';
 import { Avatar, Card, CategoryIcon, EmptyState, SectionTitle } from '@/components/bits';
+import { EventImage } from '@/components/group-photo';
 import { CenteredState } from '@/components/screen';
 import { getCategory } from '@/lib/categories';
 import { formatDate, formatMoney } from '@/lib/format';
@@ -110,21 +111,19 @@ export default function EventScreen() {
     (e) => (!personFilter || e.paidBy === personFilter) && (!categoryFilter || e.category === categoryFilter),
   );
 
-  // Header: event name plus People and Edit shortcuts.
+  // Header: event name plus the settings gear (owner only), which opens the
+  // management hub (edit, people, invite link, group photo, delete).
   useLayoutEffect(() => {
     navigation.setOptions({
       title: event?.name || '',
       headerRight: () =>
         event?.role !== 'owner' ? null : (
-        <View style={styles.headerActions}>
-          <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/people`)} accessibilityLabel="People">
-            <Ionicons name="people-outline" size={22} color={colors.text} />
-          </Pressable>
-          <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/edit`)} accessibilityLabel="Edit event">
-            <Ionicons name="create-outline" size={22} color={colors.text} />
-          </Pressable>
-        </View>
-      ),
+          <View style={styles.headerActions}>
+            <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/settings`)} accessibilityLabel="Event settings">
+              <Ionicons name="settings-outline" size={22} color={colors.text} />
+            </Pressable>
+          </View>
+        ),
     });
   }, [navigation, event?.name, event?.role, id, colors.text]);
 
@@ -155,6 +154,9 @@ export default function EventScreen() {
 
   const header = (
     <View style={styles.headerContent}>
+      <View style={styles.photoWrap}>
+        <EventImage event={event} size={76} />
+      </View>
       <Card style={styles.totalCard}>
         <Text style={[styles.totalLabel, { color: colors.textMuted }]}>Total spent</Text>
         <Text style={[styles.totalValue, { color: colors.text }]}>{formatMoney(summary.total, currency)}</Text>
@@ -294,6 +296,7 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', gap: spacing.lg + 2, paddingHorizontal: spacing.xs },
   list: { padding: spacing.lg, paddingBottom: spacing.xxl },
   headerContent: { gap: spacing.xl, marginBottom: spacing.sm },
+  photoWrap: { alignItems: 'center', marginBottom: -spacing.md },
   totalCard: { padding: spacing.lg + 2, gap: spacing.xs },
   totalLabel: { fontSize: font.small },
   totalValue: { fontSize: font.display + 4, fontWeight: '700', letterSpacing: -0.5 },

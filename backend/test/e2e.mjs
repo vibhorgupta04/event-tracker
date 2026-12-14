@@ -386,6 +386,140 @@ async function run() {
     await api('DELETE', `/events/${evId}`, { token: tokenA });
   }
 
+  // ---------- GROUP PHOTO AND INVITE LINK ----------
+  section('Group photo and invite link');
+  {
+    const ev = await api('POST', '/events', { token: tokenA, json: { name: 'Linked trip' } });
+    const evId = ev.body.event.id;
+    check('new event hasImage=false, no joinToken', ev.body.event.hasImage === false && ev.body.event.joinToken === null);
+
+    // --- group photo ---
+    const noPhoto = await api('GET', `/events/${evId}/image`, { token: tokenA });
+    check('GET image before upload -> 404', noPhoto.status === 404);
+
+    const pf = new FormData();
+    pf.append('image', new Blob([PNG], { type: 'image/png' }), 'group.png');
+    const up = await api('PATCH', `/events/${evId}/image`, { token: tokenA, form: pf });
+    check('PATCH image -> 200 hasImage=true', up.status === 200 && up.body.event.hasImage === true, JSON.stringify(up.body?.event));
+
+    const img = await api('GET', `/events/${evId}/image`, { token: tokenA });
+    check('GET image -> 200 png, bytes match', img.status === 200 && img.contentType.includes('image/png') && img.body.byteLength === PNG.length, `ct=${img.contentType} len=${img.body.byteLength}/${PNG.length}`);
+    const imgNoAuth = await api('GET', `/events/${evId}/image`);
+    check('GET image without token -> 401', imgNoAuth.status === 401);
+
+    const badImg = new FormData();
+    badImg.append('image', new Blob([Buffer.from('%PDF-1.4')], { type: 'application/pdf' }), 'x.pdf');
+    const rejectPdf = await api('PATCH', `/events/${evId}/image`, { token: tokenA, form: badImg });
+    check('PATCH image with PDF -> 400', rejectPdf.status === 400, JSON.stringify(rejectPdf.body));
+
+    const delImg = await api('DELETE', `/events/${evId}/image`, { token: tokenA });
+    check('DELETE image -> 200 hasImage=false', delImg.status === 200 && delImg.body.event.hasImage === false);
+    const imgGone = await api('GET', `/events/${evId}/image`, { token: tokenA });
+    check('image 404 after delete', imgGone.status === 404);
+
+    // --- invite link ---
+    const mk = await api('POST', `/events/${evId}/invite-link`, { token: tokenA });
+    const token1 = mk.body.event?.joinToken;
+    check('POST invite-link -> token', mk.status === 200 && typeof token1 === 'string' && token1.length > 0, JSON.stringify(mk.body?.event?.joinToken));
+    const mk2 = await api('POST', `/events/${evId}/invite-link`, { token: tokenA });
+    check('POST invite-link again is idempotent (same token)', mk2.body.event.joinToken === token1);
+
+    const badToken = await api('POST', '/events/join', { token: tokenB, json: { token: 'definitely-not-real' } });
+    check('join with bad token -> 404', badToken.status === 404);
+    const noToken = await api('POST', '/events/join', { token: tokenB, json: {} });
+    check('join with no token -> 400', noToken.status === 400);
+
+    const bBefore = await api('GET', `/events/${evId}`, { token: tokenB });
+    check('B cannot see event before joining -> 404', bBefore.status === 404);
+    const join = await api('POST', '/events/join', { token: tokenB, json: { token: token1 } });
+    check('B joins via link -> eventId', join.status === 200 && join.body.eventId === evId, JSON.stringify(join.body));
+    const bView = await api('GET', `/events/${evId}`, { token: tokenB });
+    check('B is now a member via link', bView.status === 200 && bView.body.event.people.some((p) => p.you));
+    check('member does not get joinToken', bView.body.event.joinToken === undefined);
+
+    const joinAgain = await api('POST', '/events/join', { token: tokenB, json: { token: token1 } });
+    check('join again -> alreadyMember', joinAgain.status === 200 && joinAgain.body.alreadyMember === true);
+    const ownerJoin = await api('POST', '/events/join', { token: tokenA, json: { token: token1 } });
+    check('owner join own link -> alreadyMember', ownerJoin.status === 200 && ownerJoin.body.alreadyMember === true);
+
+    const bMakeLink = await api('POST', `/events/${evId}/invite-link`, { token: tokenB });
+    check('member cannot create invite-link -> 404', bMakeLink.status === 404);
+    const bImgForm = new FormData();
+    bImgForm.append('image', new Blob([PNG], { type: 'image/png' }), 'g.png');
+    const bImg = await api('PATCH', `/events/${evId}/image`, { token: tokenB, form: bImgForm });
+    check('member cannot set image -> 404', bImg.status === 404);
+
+    const revoke = await api('DELETE', `/events/${evId}/invite-link`, { token: tokenA });
+    check('DELETE invite-link -> joinToken null', revoke.status === 200 && revoke.body.event.joinToken === null);
+    const afterRevoke = await api('POST', '/events/join', { token: tokenB, json: { token: token1 } });
+    check('revoked token no longer valid -> 404', afterRevoke.status === 404);
+
+    await api('DELETE', `/events/${evId}`, { token: tokenA });
+  }
+
+  // ---------- FRIENDS, BLOCK, REPORT ----------
+  section('Friends, block and report');
+  {
+    const meA = (await api('GET', '/me', { token: tokenA })).body.user.id;
+
+    // A fresh event both A and B belong to, so shared groups is non-empty.
+    const shared = await api('POST', '/events', { token: tokenA, json: { name: 'Shared outing' } });
+    const sharedId = shared.body.event.id;
+    await api('POST', `/events/${sharedId}/invites`, { token: tokenA, json: { email: emailB } });
+    const bInv = await api('GET', '/invites', { token: tokenB });
+    const invId = bInv.body.invites.find((i) => i.eventId === sharedId)?.id;
+    await api('POST', `/invites/${invId}/accept`, { token: tokenB });
+
+    const ev = await api('GET', `/events/${sharedId}`, { token: tokenA });
+    const bPerson = ev.body.event.people.find((p) => !p.you && p.joined);
+    check('owner view exposes person userId', !!bPerson?.userId, JSON.stringify(bPerson));
+    const bUserId = bPerson.userId;
+
+    const st0 = await api('GET', `/relations/${bUserId}`, { token: tokenA });
+    check('initial status none + shared event listed', st0.status === 200 && st0.body.status === 'none' && st0.body.sharedEvents.some((e) => e.id === sharedId), JSON.stringify(st0.body));
+
+    const reqF = await api('POST', `/relations/${bUserId}/friend`, { token: tokenA });
+    check('A sends friend request -> request_sent', reqF.status === 201 && reqF.body.status === 'request_sent');
+    const dup = await api('POST', `/relations/${bUserId}/friend`, { token: tokenA });
+    check('duplicate request -> 409', dup.status === 409);
+
+    const bRel = await api('GET', '/relations', { token: tokenB });
+    check('B sees incoming request from A', bRel.body.incoming.some((x) => x.user.id === meA));
+    const acc = await api('POST', `/relations/${meA}/friend/accept`, { token: tokenB });
+    check('B accepts -> friends', acc.status === 200 && acc.body.status === 'friends');
+    const st1 = await api('GET', `/relations/${bUserId}`, { token: tokenA });
+    check('A status now friends', st1.body.status === 'friends');
+
+    const blk = await api('POST', `/relations/${bUserId}/block`, { token: tokenA });
+    check('A blocks B -> blocked', blk.status === 200 && blk.body.status === 'blocked');
+    const st3 = await api('GET', `/relations/${meA}`, { token: tokenB });
+    check('B sees blocked_by', st3.body.status === 'blocked_by');
+    const bRel2 = await api('GET', '/relations', { token: tokenB });
+    check('block removed the friendship', !bRel2.body.friends.some((x) => x.user.id === meA));
+
+    const ev2 = await api('POST', '/events', { token: tokenA, json: { name: 'Blocked invite test' } });
+    const inviteBlocked = await api('POST', `/events/${ev2.body.event.id}/invites`, { token: tokenA, json: { email: emailB } });
+    check('invite while blocked -> 409', inviteBlocked.status === 409, JSON.stringify(inviteBlocked.body));
+
+    const mk = await api('POST', `/events/${ev2.body.event.id}/invite-link`, { token: tokenA });
+    const joinBlocked = await api('POST', '/events/join', { token: tokenB, json: { token: mk.body.event.joinToken } });
+    check('join while blocked -> 409', joinBlocked.status === 409, JSON.stringify(joinBlocked.body));
+    await api('DELETE', `/events/${ev2.body.event.id}`, { token: tokenA });
+
+    const unb = await api('DELETE', `/relations/${bUserId}/block`, { token: tokenA });
+    check('A unblocks -> none', unb.status === 200 && unb.body.status === 'none');
+
+    const badReason = await api('POST', `/relations/${bUserId}/report`, { token: tokenA, json: { reason: 'nope' } });
+    check('report bad reason -> 400', badReason.status === 400);
+    const rep = await api('POST', `/relations/${bUserId}/report`, { token: tokenA, json: { reason: 'spam', eventId: sharedId } });
+    check('report -> 201', rep.status === 201);
+
+    const selfRel = await api('POST', `/relations/${meA}/friend`, { token: tokenA });
+    check('friend self -> 400', selfRel.status === 400);
+
+    await api('DELETE', `/events/${sharedId}`, { token: tokenA });
+  }
+
   // ---------- CLEANUP ----------
   section('Cleanup (delete accounts)');
   {

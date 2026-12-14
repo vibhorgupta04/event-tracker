@@ -27,7 +27,7 @@ function errorHandler(err, req, res, _next) {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
 
   if (err instanceof multer.MulterError) {
-    const message = err.code === 'LIMIT_FILE_SIZE' ? 'Bill must be 10 MB or smaller' : err.message;
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'File must be 10 MB or smaller' : err.message;
     return res.status(400).json({ error: message });
   }
 

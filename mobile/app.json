@@ -28,8 +28,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow access to your photos to attach bills to expenses.",
-          "cameraPermission": "Allow camera access to photograph bills."
+          "photosPermission": "Allow access to your photos to attach bills and set a group photo.",
+          "cameraPermission": "Allow camera access to photograph bills and take a group photo."
         }
       ],
       "expo-font"

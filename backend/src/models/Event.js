@@ -24,6 +24,17 @@ const personSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// A stored group photo, mirroring an expense's bill (routes/events.js streams it).
+const imageSchema = new mongoose.Schema(
+  {
+    filename: { type: String, required: true },
+    originalName: { type: String, default: '' },
+    mimeType: { type: String, required: true },
+    size: { type: Number, default: 0 },
+  },
+  { _id: false }
+);
+
 const eventSchema = new mongoose.Schema(
   {
     owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -31,6 +42,11 @@ const eventSchema = new mongoose.Schema(
     description: { type: String, trim: true, maxlength: 500, default: '' },
     date: { type: Date, default: Date.now },
     people: { type: [personSchema], default: [] },
+    // The event's group photo, or null. Set via PATCH /events/:id/image.
+    image: { type: imageSchema, default: null },
+    // Secret in the shareable invite link; null until the owner creates one,
+    // cleared to revoke it. Anyone signed in who has the link can join.
+    joinToken: { type: String, default: null, index: true, sparse: true },
   },
   { timestamps: true }
 );
@@ -51,12 +67,19 @@ eventSchema.methods.toPublic = function toPublic(stats, viewer = {}) {
     description: this.description,
     date: this.date,
     role: isOwner ? 'owner' : 'member',
+    // Whether a photo exists; the bytes come from GET /events/:id/image. The
+    // client cache-busts with updatedAt when the photo changes.
+    hasImage: Boolean(this.image),
+    // Only the owner gets the invite-link secret (used to build the share link).
+    ...(isOwner ? { joinToken: this.joinToken || null } : {}),
     people: this.people.map((p) => ({
       id: p._id.toString(),
       name: p.name,
       joined: Boolean(p.user),
       you: Boolean(viewer.userId && p.user?.equals(viewer.userId)),
-      ...(isOwner ? { phone: p.phone, email: p.email } : {}),
+      // The owner also gets each person's contact and linked account id, to
+      // manage them and their relationship from the member settings screen.
+      ...(isOwner ? { phone: p.phone, email: p.email, userId: p.user ? p.user.toString() : null } : {}),
     })),
     total: stats?.total ?? 0,
     expenseCount: stats?.count ?? 0,

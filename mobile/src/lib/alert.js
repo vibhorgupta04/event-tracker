@@ -1,57 +1,62 @@
 /**
- * Cross-platform alert.
+ * In-app alert / action sheet.
  *
- *   react-native-web ships Alert as a no-op (`static alert() {}`), so on web the
- *   native Alert.alert shows nothing and its button `onPress` callbacks never
- *   run — which silently breaks every confirmation and delete flow. This wrapper
- *   keeps the exact native behaviour on iOS/Android and reproduces the same
- *   contract on web with the browser's window.confirm / window.alert.
+ *   The app never uses the platform's alert: react-native-web's Alert is a
+ *   no-op (so web would silently drop confirmations), and the browser's
+ *   window.confirm / window.alert look nothing like the app. Instead, this
+ *   dispatches to <AlertHost> (mounted once at the root), which renders a
+ *   themed dialog. The call signature matches the old Alert.alert, so existing
+ *   call sites are unchanged:
  *
- *   Use it anywhere you would call Alert.alert; the signature matches.
+ *     alert('Title')
+ *     alert('Remove?', 'This cannot be undone.', [
+ *       { text: 'Cancel', style: 'cancel' },
+ *       { text: 'Remove', style: 'destructive', onPress: () => {} },
+ *     ])
+ *
+ *   A button's `style` is 'default' | 'cancel' | 'destructive'. With no
+ *   buttons, a single OK is shown.
  */
-import { Alert as RNAlert, Platform } from 'react-native';
+
+let handler = null;
 
 /**
- * Show an alert. On native this is Alert.alert verbatim. On web:
- *   - no actionable button  -> window.alert, then the (cancel) button's onPress
- *   - one actionable button -> window.confirm; OK runs it, Cancel the cancel button
- *   - several actionable     -> each is offered in turn with window.confirm
+ * Register the host that renders alerts. Returns an unsubscribe function.
+ * @param {(req: object) => void} fn
+ * @returns {() => void}
+ */
+export function subscribeAlert(fn) {
+  handler = fn;
+  return () => {
+    if (handler === fn) handler = null;
+  };
+}
+
+/**
+ * Show an alert or action sheet. Matches Alert.alert's signature.
  * @param {string} title
  * @param {string} [message]
  * @param {Array<{ text: string, style?: string, onPress?: () => void }>} [buttons]
- * @param {object} [options]
+ * @param {{ cancelable?: boolean, onDismiss?: () => void }} [options]
  */
 export function alert(title, message, buttons, options) {
-  if (Platform.OS !== 'web') {
-    RNAlert.alert(title, message, buttons, options);
+  const req = {
+    title,
+    message,
+    buttons: buttons && buttons.length ? buttons : [{ text: 'OK', style: 'cancel' }],
+    options: options || {},
+  };
+
+  if (handler) {
+    handler(req);
     return;
   }
 
-  const text = [title, message].filter(Boolean).join('\n\n');
-  const list = buttons || [];
-  const cancel = list.find((b) => b.style === 'cancel');
-  const actions = list.filter((b) => b.style !== 'cancel');
-
-  // A plain notification: nothing to confirm.
-  if (actions.length === 0) {
-    window.alert(text);
-    cancel?.onPress?.();
-    return;
+  // Before the host mounts (should be rare): show text and run the primary
+  // action so nothing is silently lost.
+  if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+    window.alert([title, message].filter(Boolean).join('\n\n'));
   }
-
-  // One action (with an optional Cancel): a single confirm box.
-  if (actions.length === 1) {
-    if (window.confirm(text)) actions[0].onPress?.();
-    else cancel?.onPress?.();
-    return;
-  }
-
-  // Several actions: window.confirm is yes/no only, so offer each in turn.
-  for (const action of actions) {
-    if (window.confirm(`${text ? `${text}\n\n` : ''}${action.text}?`)) {
-      action.onPress?.();
-      return;
-    }
-  }
-  cancel?.onPress?.();
+  const action = req.buttons.find((b) => b.style !== 'cancel') || req.buttons[0];
+  action?.onPress?.();
 }

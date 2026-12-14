@@ -7,10 +7,11 @@
  *   /me                   profile and account              (routes/users.js)
  *   /events               events and their people          (routes/events.js)
  *   /invites              invites I received, accept/decline  (routes/invites.js)
+ *   /relations            friends, blocks and reports      (routes/relations.js)
  *   /events/:id/expenses, /expenses/:id                     (routes/expenses.js)
  *
  * Built separately from server.js so it can be imported by tests without
- * opening a port. Every response is JSON except the bill file stream.
+ * opening a port. Every response is JSON except the bill and photo streams.
  */
 const express = require('express');
 const cors = require('cors');
@@ -43,6 +44,7 @@ function createApp() {
   app.use('/me', require('./routes/users'));
   app.use('/events', require('./routes/events'));
   app.use('/invites', require('./routes/invites'));
+  app.use('/relations', require('./routes/relations'));
   app.use('/', require('./routes/expenses'));
 
   app.use(notFoundHandler);
