@@ -4,13 +4,14 @@
  *   Profile summary, then settings rows: Profile, Appearance, and the
  *   destructive actions (sign out, delete account) at the bottom.
  */
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Constants from 'expo-constants';
 import { useTheme } from '@/context/theme';
 import { useAuth } from '@/context/auth';
 import { Avatar, Card, ListRow, SectionTitle } from '@/components/bits';
 import { api } from '@/lib/api';
+import { alert } from '@/lib/alert';
 import { font, spacing } from '@/theme';
 
 const APPEARANCE_LABEL = { system: 'System', light: 'Light', dark: 'Dark' };
@@ -20,14 +21,14 @@ export default function Account() {
   const { user, signOut } = useAuth();
 
   const confirmSignOut = () =>
-    Alert.alert('Sign out?', undefined, [
+    alert('Sign out?', undefined, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Sign out', style: 'destructive', onPress: signOut },
     ]);
 
   /** Delete the account after an explicit confirmation (DELETE /me). */
   const confirmDelete = () =>
-    Alert.alert(
+    alert(
       'Delete account?',
       'This permanently deletes your account, all events, expenses and bills. This cannot be undone.',
       [
@@ -40,7 +41,7 @@ export default function Account() {
               await api.del('/me');
               await signOut();
             } catch (err) {
-              Alert.alert('Could not delete account', err.message);
+              alert('Could not delete account', err.message);
             }
           },
         },
@@ -65,6 +66,7 @@ export default function Account() {
         <SectionTitle>Settings</SectionTitle>
         <Card>
           <ListRow icon="person-outline" title="Profile" subtitle="Name, email, mobile, currency" onPress={() => router.push('/profile')} />
+          <ListRow icon="people-outline" title="Friends" subtitle="Requests, friends, blocked" onPress={() => router.push('/friends')} />
           <ListRow
             icon="contrast-outline"
             title="Appearance"
@@ -88,7 +90,7 @@ export default function Account() {
 }
 
 const styles = StyleSheet.create({
-  content: { padding: spacing.lg, gap: spacing.xl, paddingBottom: spacing.xxl },
+  content: { padding: spacing.lg, gap: spacing.xl, paddingBottom: 110 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, padding: spacing.lg },
   profileText: { flex: 1, gap: 4 },
   name: { fontSize: font.title + 1, fontWeight: '700' },

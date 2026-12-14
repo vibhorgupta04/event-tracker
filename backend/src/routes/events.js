@@ -10,10 +10,23 @@
  *   PATCH  /events/:id                             { name?, description?, date? }
  *   DELETE /events/:id                             event, all its expenses and their bill files
  *
+ *   GET    /events/:id/image                       stream the group photo (needs the bearer token)   owner, member
+ *   PATCH  /events/:id/image                       multipart `image` file, replaces any existing photo
+ *   DELETE /events/:id/image                       remove the group photo
+ *
+ *   POST   /events/:id/invite-link                 create (or return) the shareable invite link's token
+ *   DELETE /events/:id/invite-link                 revoke the invite link
+ *   POST   /events/join                            { token }   join the event the link points to
+ *
  *   POST   /events/:id/invites                     { phone | email }  invite someone by contact alone
  *   DELETE /events/:id/invites/:inviteId           cancel an invite that is pending or declined
  *   PATCH  /events/:id/people/:personId            { name }           rename a person
  *   DELETE /events/:id/people/:personId            refused (409) while they have expenses
+ *
+ * Invite link: anyone signed in who opens the link (and has an account) is
+ * added as one of the event's people via POST /events/join, exactly like
+ * accepting an emailed invite. The owner can revoke the link at any time,
+ * which invalidates every copy already shared.
  *
  * Inviting: the phone/email is looked up. If an account has it, the invite
  * shows up in that person's app (`invite.delivery = "app"`). If not, a
@@ -28,6 +41,7 @@
  *
  * Expenses of an event are under routes/expenses.js.
  */
+const crypto = require('crypto');
 const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const Event = require('../models/Event');
@@ -35,8 +49,9 @@ const Expense = require('../models/Expense');
 const Invite = require('../models/Invite');
 const User = require('../models/User');
 const { requireAuth } = require('../middleware/auth');
-const { removeUpload } = require('../middleware/upload');
+const { uploadImage, removeUpload, uploadPath } = require('../middleware/upload');
 const { eventStats, eventSummary } = require('../utils/summary');
+const { areBlocked } = require('./relations');
 const { sendInviteMessage } = require('../utils/notify');
 const { cleanText, cleanDate, cleanEmail, cleanPhone, assertId } = require('../utils/validate');
 const { badRequest, notFound, HttpError } = require('../utils/httpError');
@@ -140,6 +155,9 @@ async function assertInvitable(req, event, contact) {
   const invitee = await User.findOne({ [contact.field]: contact.value });
   const alreadyIn = invitee && (event.owner.equals(invitee._id) || event.people.some((p) => p.user?.equals(invitee._id)));
   if (alreadyIn) throw new HttpError(409, 'That person is already part of this event');
+  if (invitee && (await areBlocked(req.user._id, invitee._id))) {
+    throw new HttpError(409, 'You can’t invite this person while a block is in place');
+  }
 
   const open = await Invite.exists({
     event: event._id,
@@ -239,8 +257,104 @@ router.delete('/:id', async (req, res) => {
   await Invite.deleteMany({ event: event._id });
   await event.deleteOne();
   await Promise.all(bills.map((e) => removeUpload(e.bill.filename)));
+  await removeUpload(event.image?.filename);
 
   res.status(204).end();
+});
+
+/** Image metadata from multer's `req.file`, or null. */
+function imageFromFile(file) {
+  if (!file) return null;
+  return { filename: file.filename, originalName: file.originalname, mimeType: file.mimetype, size: file.size };
+}
+
+/** GET /events/:id/image — the group photo (owner or member). */
+router.get('/:id/image', async (req, res) => {
+  const event = await loadAccessibleEvent(req, req.params.id);
+  if (!event.image) throw notFound('This event has no photo');
+
+  res.type(event.image.mimeType);
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.sendFile(uploadPath(event.image.filename), (err) => {
+    if (err && !res.headersSent) res.status(404).json({ error: 'Photo file is missing' });
+  });
+});
+
+/** PATCH /events/:id/image — set or replace the group photo. */
+router.patch('/:id/image', uploadImage, async (req, res) => {
+  const event = await loadOwnedEvent(req, req.params.id);
+  if (!req.file) throw badRequest('Choose a photo to upload');
+
+  const oldFile = event.image?.filename;
+  event.image = imageFromFile(req.file);
+  await event.save();
+  if (oldFile && oldFile !== event.image.filename) await removeUpload(oldFile);
+
+  await sendEventWithSummary(req, res, event);
+});
+
+/** DELETE /events/:id/image — remove the group photo. */
+router.delete('/:id/image', async (req, res) => {
+  const event = await loadOwnedEvent(req, req.params.id);
+  const oldFile = event.image?.filename;
+  event.image = null;
+  await event.save();
+  await removeUpload(oldFile);
+
+  await sendEventWithSummary(req, res, event);
+});
+
+/** POST /events/:id/invite-link — create the link's token if absent, then return the event. */
+router.post('/:id/invite-link', async (req, res) => {
+  const event = await loadOwnedEvent(req, req.params.id);
+  if (!event.joinToken) {
+    event.joinToken = crypto.randomBytes(12).toString('base64url');
+    await event.save();
+  }
+  await sendEventWithSummary(req, res, event);
+});
+
+/** DELETE /events/:id/invite-link — revoke the link so shared copies stop working. */
+router.delete('/:id/invite-link', async (req, res) => {
+  const event = await loadOwnedEvent(req, req.params.id);
+  event.joinToken = null;
+  await event.save();
+  await sendEventWithSummary(req, res, event);
+});
+
+/** POST /events/join — join the event an invite link points to. */
+router.post('/join', async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  if (!token) throw badRequest('This invite link is missing its code');
+
+  const event = await Event.findOne({ joinToken: token });
+  if (!event) throw notFound('This invite link is no longer valid');
+
+  // Already in? Treat as success so a second tap just opens the event.
+  if (event.owner.equals(req.user._id) || event.people.some((p) => p.user?.equals(req.user._id))) {
+    return res.json({ eventId: event._id.toString(), alreadyMember: true });
+  }
+  if (await areBlocked(req.user._id, event.owner)) throw new HttpError(409, 'You can’t join this event while a block is in place');
+  if (event.people.length >= MAX_PEOPLE) throw badRequest(`This event already has ${MAX_PEOPLE} people`);
+
+  event.people.push({
+    name: (req.user.name || req.user.email || req.user.phone || 'Guest').slice(0, 60),
+    email: req.user.email || '',
+    phone: req.user.phone || '',
+    user: req.user._id,
+  });
+  await event.save();
+
+  // Settle any pending emailed invite to the same person so it does not linger.
+  const mine = [req.user.email && { email: req.user.email }, req.user.phone && { phone: req.user.phone }].filter(Boolean);
+  if (mine.length) {
+    await Invite.updateMany(
+      { event: event._id, status: 'pending', $or: mine },
+      { status: 'accepted', personId: event.people[event.people.length - 1]._id },
+    );
+  }
+
+  res.json({ eventId: event._id.toString() });
 });
 
 /** POST /events/:id/invites — invite one person by phone or email. */

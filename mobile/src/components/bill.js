@@ -12,12 +12,13 @@
  *   Stored bills are served by GET /expenses/:id/bill, which needs the
  *   bearer token, so BillImage passes it as a header.
  */
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/theme';
 import { getAuthToken } from '@/lib/api';
+import { alert } from '@/lib/alert';
 import { font, radius, spacing } from '@/theme';
 
 /** Image of a bill, local or remote. */
@@ -40,7 +41,7 @@ async function pickBill(from) {
       ? await ImagePicker.requestCameraPermissionsAsync()
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (!permission.granted) {
-    Alert.alert('Permission needed', `Allow ${from === 'camera' ? 'camera' : 'photo'} access in Settings to attach a bill.`);
+    alert('Permission needed', `Allow ${from === 'camera' ? 'camera' : 'photo'} access in Settings to attach a bill.`);
     return null;
   }
 
@@ -63,7 +64,7 @@ export function BillPicker({ value, onChange }) {
 
   /** Let the user choose a source. */
   const choose = () =>
-    Alert.alert('Attach bill', undefined, [
+    alert('Attach bill', undefined, [
       { text: 'Take photo', onPress: () => pickBill('camera').then((b) => b && onChange(b)) },
       { text: 'Choose from library', onPress: () => pickBill('library').then((b) => b && onChange(b)) },
       { text: 'Cancel', style: 'cancel' },

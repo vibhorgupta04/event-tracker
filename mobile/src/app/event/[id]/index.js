@@ -20,6 +20,7 @@ import { useAuth } from '@/context/auth';
 import { useRequest } from '@/hooks/use-request';
 import { Button } from '@/components/button';
 import { Avatar, Card, CategoryIcon, EmptyState, SectionTitle } from '@/components/bits';
+import { EventImage } from '@/components/group-photo';
 import { CenteredState } from '@/components/screen';
 import { getCategory } from '@/lib/categories';
 import { formatDate, formatMoney } from '@/lib/format';
@@ -65,6 +66,29 @@ function ExpenseRow({ expense, personName, currency }) {
   );
 }
 
+/** Two-option segmented toggle. `options` is [{ key, label }]. */
+function Segmented({ options, value, onChange }) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.segment, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
+      {options.map((opt) => {
+        const active = opt.key === value;
+        return (
+          <Pressable
+            key={opt.key}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            onPress={() => onChange(opt.key)}
+            style={[styles.segmentItem, active && { backgroundColor: colors.surface }]}
+          >
+            <Text style={[styles.segmentText, { color: active ? colors.text : colors.textMuted }]}>{opt.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export default function EventScreen() {
   const { id } = useLocalSearchParams();
   const navigation = useNavigation();
@@ -74,30 +98,32 @@ export default function EventScreen() {
 
   const eventReq = useRequest(`/events/${id}`);
   const expensesReq = useRequest(`/events/${id}/expenses`);
+  const [view, setView] = useState('person'); // which breakdown the toggle shows
   const [personFilter, setPersonFilter] = useState(null);
+  const [categoryFilter, setCategoryFilter] = useState(null);
 
   const event = eventReq.data?.event;
   const summary = eventReq.data?.summary;
   const expenses = expensesReq.data?.expenses || [];
 
   const names = useMemo(() => Object.fromEntries((event?.people || []).map((p) => [p.id, p.name])), [event]);
-  const visible = personFilter ? expenses.filter((e) => e.paidBy === personFilter) : expenses;
+  const visible = expenses.filter(
+    (e) => (!personFilter || e.paidBy === personFilter) && (!categoryFilter || e.category === categoryFilter),
+  );
 
-  // Header: event name plus People and Edit shortcuts.
+  // Header: event name plus the settings gear (owner only), which opens the
+  // management hub (edit, people, invite link, group photo, delete).
   useLayoutEffect(() => {
     navigation.setOptions({
       title: event?.name || '',
       headerRight: () =>
         event?.role !== 'owner' ? null : (
-        <View style={styles.headerActions}>
-          <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/people`)} accessibilityLabel="People">
-            <Ionicons name="people-outline" size={22} color={colors.text} />
-          </Pressable>
-          <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/edit`)} accessibilityLabel="Edit event">
-            <Ionicons name="create-outline" size={22} color={colors.text} />
-          </Pressable>
-        </View>
-      ),
+          <View style={styles.headerActions}>
+            <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/settings`)} accessibilityLabel="Event settings">
+              <Ionicons name="settings-outline" size={22} color={colors.text} />
+            </Pressable>
+          </View>
+        ),
     });
   }, [navigation, event?.name, event?.role, id, colors.text]);
 
@@ -116,8 +142,21 @@ export default function EventScreen() {
     else router.push({ pathname: '/expense/new', params: { eventId: id } });
   };
 
+  // The filter for whichever breakdown is on screen, and how to clear it.
+  const activeFilter = view === 'person' ? personFilter : categoryFilter;
+  const clearActive = () => (view === 'person' ? setPersonFilter(null) : setCategoryFilter(null));
+
+  const activeLabels = [
+    personFilter && names[personFilter],
+    categoryFilter && getCategory(categoryFilter).label,
+  ].filter(Boolean);
+  const expensesTitle = activeLabels.length ? `Expenses · ${activeLabels.join(' · ')}` : 'Expenses';
+
   const header = (
     <View style={styles.headerContent}>
+      <View style={styles.photoWrap}>
+        <EventImage event={event} size={76} />
+      </View>
       <Card style={styles.totalCard}>
         <Text style={[styles.totalLabel, { color: colors.textMuted }]}>Total spent</Text>
         <Text style={[styles.totalValue, { color: colors.text }]}>{formatMoney(summary.total, currency)}</Text>
@@ -130,63 +169,84 @@ export default function EventScreen() {
 
       {event.people.length ? (
         <View style={styles.group}>
-          <SectionTitle right={personFilter ? <Text onPress={() => setPersonFilter(null)} style={[styles.clear, { color: colors.primary }]}>Show all</Text> : null}>
-            By person
-          </SectionTitle>
-          <Card>
-            {summary.byPerson.map((p, i) => {
-              const active = personFilter === p.personId;
-              return (
-                <Pressable
-                  key={p.personId}
-                  onPress={() => setPersonFilter(active ? null : p.personId)}
-                  style={[
-                    styles.personRow,
-                    i < summary.byPerson.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-                    active && { backgroundColor: colors.primarySoft },
-                  ]}
-                >
-                  <Avatar name={p.name} size={34} />
-                  <View style={styles.flex}>
-                    <View style={styles.personTop}>
-                      <Text style={[styles.personName, { color: colors.text }]} numberOfLines={1}>
-                        {p.name}
+          <View style={styles.breakdownHead}>
+            <Segmented
+              options={[
+                { key: 'person', label: 'By person' },
+                { key: 'category', label: 'By category' },
+              ]}
+              value={view}
+              onChange={setView}
+            />
+            {activeFilter ? (
+              <Text onPress={clearActive} style={[styles.clear, { color: colors.primary }]}>
+                Show all
+              </Text>
+            ) : null}
+          </View>
+
+          {view === 'person' ? (
+            <Card>
+              {summary.byPerson.map((p, i) => {
+                const active = personFilter === p.personId;
+                return (
+                  <Pressable
+                    key={p.personId}
+                    onPress={() => setPersonFilter(active ? null : p.personId)}
+                    style={[
+                      styles.personRow,
+                      i < summary.byPerson.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+                      active && { backgroundColor: colors.primarySoft },
+                    ]}
+                  >
+                    <Avatar name={p.name} size={34} />
+                    <View style={styles.flex}>
+                      <View style={styles.personTop}>
+                        <Text style={[styles.personName, { color: colors.text }]} numberOfLines={1}>
+                          {p.name}
+                        </Text>
+                        <Text style={[styles.personAmount, { color: colors.text }]}>{formatMoney(p.total, currency)}</Text>
+                      </View>
+                      <ShareBar percent={p.percent} color={colors.primary} />
+                      <Text style={[styles.personMeta, { color: colors.textFaint }]}>
+                        {p.percent}% · {p.count} {p.count === 1 ? 'expense' : 'expenses'}
                       </Text>
-                      <Text style={[styles.personAmount, { color: colors.text }]}>{formatMoney(p.total, currency)}</Text>
                     </View>
-                    <ShareBar percent={p.percent} color={colors.primary} />
-                    <Text style={[styles.personMeta, { color: colors.textFaint }]}>
-                      {p.percent}% · {p.count} {p.count === 1 ? 'expense' : 'expenses'}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </Card>
+                  </Pressable>
+                );
+              })}
+            </Card>
+          ) : summary.byCategory.length ? (
+            <Card style={styles.catCard}>
+              {summary.byCategory.map((c) => {
+                const active = categoryFilter === c.category;
+                return (
+                  <Pressable
+                    key={c.category}
+                    onPress={() => setCategoryFilter(active ? null : c.category)}
+                    style={[styles.catRow, active && { backgroundColor: colors.primarySoft, borderRadius: radius.md }]}
+                  >
+                    <CategoryIcon category={c.category} size={32} />
+                    <View style={styles.flex}>
+                      <View style={styles.personTop}>
+                        <Text style={[styles.catName, { color: colors.text }]}>{c.label}</Text>
+                        <Text style={[styles.catAmount, { color: colors.text }]}>{formatMoney(c.total, currency)}</Text>
+                      </View>
+                      <ShareBar percent={c.percent} color={getCategory(c.category).color} />
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </Card>
+          ) : (
+            <Card style={styles.catCard}>
+              <Text style={[styles.emptyNote, { color: colors.textFaint }]}>No expenses yet.</Text>
+            </Card>
+          )}
         </View>
       ) : null}
 
-      {summary.byCategory.length ? (
-        <View style={styles.group}>
-          <SectionTitle>By category</SectionTitle>
-          <Card style={styles.catCard}>
-            {summary.byCategory.map((c) => (
-              <View key={c.category} style={styles.catRow}>
-                <CategoryIcon category={c.category} size={32} />
-                <View style={styles.flex}>
-                  <View style={styles.personTop}>
-                    <Text style={[styles.catName, { color: colors.text }]}>{c.label}</Text>
-                    <Text style={[styles.catAmount, { color: colors.text }]}>{formatMoney(c.total, currency)}</Text>
-                  </View>
-                  <ShareBar percent={c.percent} color={getCategory(c.category).color} />
-                </View>
-              </View>
-            ))}
-          </Card>
-        </View>
-      ) : null}
-
-      <SectionTitle>{personFilter ? `Expenses by ${names[personFilter]}` : 'Expenses'}</SectionTitle>
+      <SectionTitle>{expensesTitle}</SectionTitle>
     </View>
   );
 
@@ -236,13 +296,19 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', gap: spacing.lg + 2, paddingHorizontal: spacing.xs },
   list: { padding: spacing.lg, paddingBottom: spacing.xxl },
   headerContent: { gap: spacing.xl, marginBottom: spacing.sm },
+  photoWrap: { alignItems: 'center', marginBottom: -spacing.md },
   totalCard: { padding: spacing.lg + 2, gap: spacing.xs },
   totalLabel: { fontSize: font.small },
   totalValue: { fontSize: font.display + 4, fontWeight: '700', letterSpacing: -0.5 },
   totalMeta: { fontSize: font.small },
   description: { fontSize: font.body, marginTop: spacing.sm, lineHeight: 21 },
   group: { gap: spacing.sm },
+  breakdownHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  segment: { flex: 1, flexDirection: 'row', padding: 3, gap: 3, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
+  segmentItem: { flex: 1, alignItems: 'center', paddingVertical: spacing.sm, borderRadius: radius.sm },
+  segmentText: { fontSize: font.small, fontWeight: '600' },
   clear: { fontSize: font.small, fontWeight: '600' },
+  emptyNote: { fontSize: font.small, textAlign: 'center', paddingVertical: spacing.sm },
   personRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },
   personTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: spacing.sm },
   personName: { flex: 1, fontSize: font.body, fontWeight: '600' },
@@ -250,8 +316,8 @@ const styles = StyleSheet.create({
   personMeta: { fontSize: font.caption, marginTop: 4 },
   bar: { height: 6, borderRadius: radius.pill, overflow: 'hidden', marginTop: 6 },
   barFill: { height: '100%', borderRadius: radius.pill },
-  catCard: { padding: spacing.md, gap: spacing.md },
-  catRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  catCard: { padding: spacing.md, gap: spacing.sm },
+  catRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.xs },
   catName: { flex: 1, fontSize: font.small + 1, fontWeight: '500' },
   catAmount: { fontSize: font.small + 1, fontWeight: '600' },
   expenseWrap: { borderLeftWidth: StyleSheet.hairlineWidth, borderRightWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },

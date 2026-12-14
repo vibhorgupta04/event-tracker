@@ -7,7 +7,7 @@
  *   event. Tap an event to open it;
  *   "+" creates a new one.
  */
-import { useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { router, useNavigation } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,7 +16,11 @@ import { useAuth } from '@/context/auth';
 import { useRequest } from '@/hooks/use-request';
 import { Button } from '@/components/button';
 import { Card, EmptyState } from '@/components/bits';
+import { EventImage } from '@/components/group-photo';
 import { CenteredState } from '@/components/screen';
+import { api } from '@/lib/api';
+import { alert } from '@/lib/alert';
+import { takePendingJoin } from '@/lib/pending-join';
 import { formatDate, formatMoney } from '@/lib/format';
 import { font, radius, spacing } from '@/theme';
 
@@ -32,9 +36,7 @@ function EventCard({ event, currency }) {
           { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed ? 0.85 : 1 },
         ]}
       >
-        <View style={[styles.eventIcon, { backgroundColor: colors.primarySoft }]}>
-          <Ionicons name="calendar-clear-outline" size={20} color={colors.primary} />
-        </View>
+        <EventImage event={event} size={42} rounded={false} />
         <View style={styles.eventBody}>
           <Text style={[styles.eventName, { color: colors.text }]} numberOfLines={1}>
             {event.name}
@@ -64,6 +66,23 @@ export default function Events() {
   const grandTotal = events.reduce((sum, e) => sum + e.total, 0);
 
   const navigation = useNavigation();
+
+  // If the user arrived here right after signing in from an invite link,
+  // finish joining the event the link pointed to, then open it.
+  useEffect(() => {
+    if (!user) return;
+    const token = takePendingJoin();
+    if (!token) return;
+    (async () => {
+      try {
+        const { eventId } = await api.post('/events/join', { token });
+        refresh();
+        router.push(`/event/${eventId}`);
+      } catch (err) {
+        alert('Could not join event', err.message);
+      }
+    })();
+  }, [user, refresh]);
 
   // "+" in the header opens the new-event form.
   useLayoutEffect(() => {
@@ -142,7 +161,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  eventIcon: { width: 42, height: 42, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   eventBody: { flex: 1, gap: 2 },
   eventName: { fontSize: font.body + 1, fontWeight: '600' },
   eventMeta: { fontSize: font.caption + 1 },

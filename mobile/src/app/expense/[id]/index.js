@@ -5,7 +5,7 @@
  *   Tapping the bill opens it full screen. Edit and Delete live here.
  */
 import { useLayoutEffect, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,8 +15,10 @@ import { useRequest } from '@/hooks/use-request';
 import { Avatar, Card, CategoryIcon, ListRow, SectionTitle } from '@/components/bits';
 import { BillImage } from '@/components/bill';
 import { Button } from '@/components/button';
+import { ConfirmModal } from '@/components/confirm-modal';
 import { CenteredState } from '@/components/screen';
 import { api } from '@/lib/api';
+import { alert } from '@/lib/alert';
 import { getCategory } from '@/lib/categories';
 import { formatDate, formatMoney } from '@/lib/format';
 import { font, radius, spacing } from '@/theme';
@@ -31,6 +33,8 @@ export default function ExpenseDetails() {
   // The event is needed only for the payer's name.
   const eventReq = useRequest(expense ? `/events/${expense.eventId}` : null);
   const [billOpen, setBillOpen] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -49,22 +53,17 @@ export default function ExpenseDetails() {
   const category = getCategory(expense.category);
   const payer = eventReq.data?.event.people.find((p) => p.id === expense.paidBy);
 
-  const confirmDelete = () =>
-    Alert.alert('Delete this expense?', 'Its bill will be deleted too.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await api.del(`/expenses/${id}`);
-            router.back();
-          } catch (err) {
-            Alert.alert('Could not delete', err.message);
-          }
-        },
-      },
-    ]);
+  const doDelete = async () => {
+    setDeleting(true);
+    try {
+      await api.del(`/expenses/${id}`);
+      router.back();
+    } catch (err) {
+      setDeleting(false);
+      setConfirmOpen(false);
+      alert('Could not delete', err.message);
+    }
+  };
 
   return (
     <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.content}>
@@ -104,7 +103,18 @@ export default function ExpenseDetails() {
         </View>
       ) : null}
 
-      <Button title="Delete expense" icon="trash-outline" variant="danger" onPress={confirmDelete} />
+      <Button title="Delete expense" icon="trash-outline" variant="danger" onPress={() => setConfirmOpen(true)} />
+
+      <ConfirmModal
+        visible={confirmOpen}
+        title="Delete this expense?"
+        message="Its bill will be deleted too."
+        confirmLabel="Delete"
+        destructive
+        busy={deleting}
+        onConfirm={doDelete}
+        onCancel={() => setConfirmOpen(false)}
+      />
 
       <Modal visible={billOpen} animationType="fade" onRequestClose={() => setBillOpen(false)} statusBarTranslucent>
         <SafeAreaView style={styles.viewer}>

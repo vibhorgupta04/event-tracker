@@ -8,6 +8,7 @@
  * On Android the date picker is a system dialog opened imperatively; on iOS
  * it is the compact inline control that pops a calendar.
  */
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,6 +17,91 @@ import { CATEGORIES } from '@/lib/categories';
 import { formatDate } from '@/lib/format';
 import { Avatar } from '@/components/bits';
 import { font, radius, spacing } from '@/theme';
+
+/** Format a Date as the `YYYY-MM-DD` value an <input type="date"> expects, in local time. */
+function toInputDate(d) {
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${month}-${day}`;
+}
+
+// Inject once on web: hide the browser's own calendar glyph and spin buttons so
+// only our themed icon shows, and keep the whole field tappable.
+let dateStylesInjected = false;
+function ensureWebDateStyles() {
+  if (Platform.OS !== 'web' || dateStylesInjected || typeof document === 'undefined') return;
+  dateStylesInjected = true;
+  const el = document.createElement('style');
+  el.setAttribute('data-app', 'date');
+  el.textContent = `
+    input.app-date::-webkit-calendar-picker-indicator { display: none; }
+    input.app-date::-webkit-inner-spin-button,
+    input.app-date::-webkit-clear-button { display: none; -webkit-appearance: none; }
+    input.app-date { cursor: pointer; }
+  `;
+  document.head.appendChild(el);
+}
+
+/**
+ * Web date field: our themed box wrapping a native <input type="date"> whose
+ * default glyphs are hidden. Tapping anywhere in the box opens the calendar,
+ * and focus draws the same branded ring as TextField.
+ */
+function WebDateField({ label, value, onChange, colors, scheme }) {
+  const inputRef = useRef(null);
+  const [focused, setFocused] = useState(false);
+
+  useEffect(ensureWebDateStyles, []);
+
+  // Open the native calendar from a tap anywhere in the box (not just the glyph).
+  const openPicker = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    if (typeof el.showPicker === 'function') el.showPicker();
+    else el.focus();
+  };
+
+  return (
+    <View style={styles.field}>
+      {label ? <Text style={[styles.label, { color: colors.textMuted }]}>{label}</Text> : null}
+      <Pressable
+        onPress={openPicker}
+        style={[
+          styles.box,
+          styles.webBox,
+          { backgroundColor: colors.surface, borderColor: focused ? colors.primary : colors.border },
+          focused && { boxShadow: `0 0 0 3px ${colors.primarySoft}` },
+        ]}
+      >
+        <Ionicons name="calendar-outline" size={18} color={focused ? colors.primary : colors.textMuted} />
+        <input
+          ref={inputRef}
+          className="app-date"
+          type="date"
+          value={toInputDate(value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (!v) return;
+            const [y, m, d] = v.split('-').map(Number);
+            onChange(new Date(y, m - 1, d));
+          }}
+          style={{
+            flex: 1,
+            border: 'none',
+            outline: 'none',
+            background: 'transparent',
+            color: colors.text,
+            fontSize: font.body,
+            fontFamily: 'inherit',
+            colorScheme: scheme,
+          }}
+        />
+      </Pressable>
+    </View>
+  );
+}
 
 /** A labelled date input. `value` is a Date. */
 export function DateField({ label, value, onChange }) {
@@ -30,6 +116,11 @@ export function DateField({ label, value, onChange }) {
         if (event.type === 'set' && date) onChange(date);
       },
     });
+
+  // Web has no native datetimepicker; use the browser's own date input.
+  if (Platform.OS === 'web') {
+    return <WebDateField label={label} value={value} onChange={onChange} colors={colors} scheme={scheme} />;
+  }
 
   return (
     <View style={styles.field}>
@@ -133,6 +224,7 @@ const styles = StyleSheet.create({
     minHeight: 50,
   },
   iosBox: { justifyContent: 'space-between' },
+  webBox: { minHeight: 46 },
   value: { flex: 1, fontSize: font.body },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   catItem: {

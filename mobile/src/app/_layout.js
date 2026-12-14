@@ -7,6 +7,9 @@
  *     signed out   sign-in, verify
  *     signed in    (tabs) [Events, Account], invites, event/*, expense/*, profile, appearance
  *
+ *   join/:token (an invite link) sits outside both guards so it can capture the
+ *   token whether or not the visitor is signed in.
+ *
  *   Signing in or out flips the guards. Each group names where a blocked
  *   visit goes (redirectTo): signed-out visitors to /sign-in, signed-in
  *   users to / (Events). Without it the router falls back to the stack's
@@ -14,10 +17,34 @@
  */
 import { StatusBar } from 'expo-status-bar';
 import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { AppThemeProvider, useTheme } from '@/context/theme';
 import { AuthProvider, useAuth } from '@/context/auth';
+import { AlertHost } from '@/components/alert-host';
+
+/**
+ * On web, replaces the browser's default focus outline (the stray white line
+ * that appears on tap) with a tidy, theme-matched ring that shows only for
+ * keyboard users. Mouse/touch taps get no outline; keyboard navigation still
+ * gets a clear, accessible focus indicator. No-op on native.
+ * @param {{ ring: string }} props  the colour of the keyboard focus ring
+ */
+function WebFocusStyles({ ring }) {
+  useEffect(() => {
+    if (Platform.OS !== 'web') return undefined;
+    const el = document.createElement('style');
+    el.setAttribute('data-app', 'focus');
+    el.textContent = `
+      * { outline: none; -webkit-tap-highlight-color: transparent; }
+      :focus:not(:focus-visible) { outline: none; }
+      :focus-visible { outline: 2px solid ${ring}; outline-offset: 2px; border-radius: 6px; }
+    `;
+    document.head.appendChild(el);
+    return () => el.remove();
+  }, [ring]);
+  return null;
+}
 
 /**
  * On web, keeps the app in a centred, phone-width column with hairline
@@ -67,6 +94,7 @@ function RootStack() {
   return (
     <ThemeProvider value={navTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      <WebFocusStyles ring={colors.primary} />
       <Frame>
       <Stack
         screenOptions={{
@@ -89,14 +117,22 @@ function RootStack() {
           <Stack.Screen name="event/[id]/index" options={{ title: '' }} />
           <Stack.Screen name="event/[id]/edit" options={{ title: 'Edit event' }} />
           <Stack.Screen name="event/[id]/people" options={{ title: 'People' }} />
+          <Stack.Screen name="event/[id]/member/[personId]" options={{ title: 'Member settings' }} />
+          <Stack.Screen name="event/[id]/settings" options={{ title: 'Event settings' }} />
+          <Stack.Screen name="friends" options={{ title: 'Friends' }} />
           <Stack.Screen name="expense/new" options={{ title: 'Add expense', presentation: 'modal' }} />
           <Stack.Screen name="expense/[id]/index" options={{ title: 'Expense' }} />
           <Stack.Screen name="expense/[id]/edit" options={{ title: 'Edit expense' }} />
           <Stack.Screen name="profile" options={{ title: 'Profile' }} />
           <Stack.Screen name="appearance" options={{ title: 'Appearance' }} />
         </Stack.Protected>
+
+        {/* Reachable signed in or out: the invite link captures the token even
+            when the visitor still needs to sign in. */}
+        <Stack.Screen name="join/[token]" options={{ title: '', headerBackVisible: false }} />
       </Stack>
       </Frame>
+      <AlertHost />
     </ThemeProvider>
   );
 }
