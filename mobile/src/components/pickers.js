@@ -17,6 +17,13 @@ import { formatDate } from '@/lib/format';
 import { Avatar } from '@/components/bits';
 import { font, radius, spacing } from '@/theme';
 
+/** Format a Date as the `YYYY-MM-DD` value an <input type="date"> expects, in local time. */
+function toInputDate(d) {
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${month}-${day}`;
+}
+
 /** A labelled date input. `value` is a Date. */
 export function DateField({ label, value, onChange }) {
   const { colors, scheme } = useTheme();
@@ -30,6 +37,38 @@ export function DateField({ label, value, onChange }) {
         if (event.type === 'set' && date) onChange(date);
       },
     });
+
+  // Web has no native datetimepicker; use the browser's own date input.
+  if (Platform.OS === 'web') {
+    return (
+      <View style={styles.field}>
+        {label ? <Text style={[styles.label, { color: colors.textMuted }]}>{label}</Text> : null}
+        <View style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Ionicons name="calendar-outline" size={18} color={colors.textMuted} />
+          <input
+            type="date"
+            value={toInputDate(value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (!v) return;
+              const [y, m, d] = v.split('-').map(Number);
+              onChange(new Date(y, m - 1, d));
+            }}
+            style={{
+              flex: 1,
+              border: 'none',
+              outline: 'none',
+              background: 'transparent',
+              color: colors.text,
+              fontSize: font.body,
+              fontFamily: 'inherit',
+              colorScheme: scheme,
+            }}
+          />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.field}>

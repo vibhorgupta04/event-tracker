@@ -49,7 +49,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading = fa
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 50,
+    minHeight: 46,
     borderRadius: radius.md,
     borderWidth: 1,
     alignItems: 'center',

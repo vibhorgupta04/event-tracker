@@ -8,7 +8,7 @@
  *     removed as long as the other remains (DELETE /me/contact/:field).
  */
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '@/context/theme';
 import { useAuth } from '@/context/auth';
@@ -17,6 +17,7 @@ import { Button } from '@/components/button';
 import { TextField } from '@/components/text-field';
 import { FormScreen } from '@/components/screen';
 import { api } from '@/lib/api';
+import { alert } from '@/lib/alert';
 import { font, radius, spacing } from '@/theme';
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'AUD', 'CAD', 'SGD', 'JPY'];
@@ -79,7 +80,7 @@ function ContactEditor({ field }) {
 
   /** Remove this method (the server keeps at least one). */
   const remove = () =>
-    Alert.alert(`Remove ${label.toLowerCase()}?`, `You won't be able to sign in with ${current} any more.`, [
+    alert(`Remove ${label.toLowerCase()}?`, `You won't be able to sign in with ${current} any more.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove',
@@ -89,7 +90,7 @@ function ContactEditor({ field }) {
             const res = await api.del(`/me/contact/${field}`);
             setUser(res.user);
           } catch (err) {
-            Alert.alert('Cannot remove', err.message);
+            alert('Cannot remove', err.message);
           }
         },
       },

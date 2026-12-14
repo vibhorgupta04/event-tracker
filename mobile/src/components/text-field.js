@@ -48,7 +48,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    minHeight: 50,
+    minHeight: 46,
   },
   multiline: { alignItems: 'flex-start', paddingVertical: spacing.sm },
   prefix: { fontSize: font.body, marginRight: spacing.xs },

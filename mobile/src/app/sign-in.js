@@ -56,7 +56,7 @@ export default function SignIn() {
       <FormScreen contentStyle={styles.content}>
         <View style={styles.hero}>
           <View style={[styles.logo, { backgroundColor: colors.primarySoft }]}>
-            <Ionicons name="wallet-outline" size={32} color={colors.primary} />
+            <Ionicons name="wallet-outline" size={26} color={colors.primary} />
           </View>
           <Text style={[styles.title, { color: colors.text }]}>Event Expenses</Text>
           <Text style={[styles.subtitle, { color: colors.textMuted }]}>
@@ -128,8 +128,8 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { paddingTop: spacing.xxl * 1.5, gap: spacing.xl },
   hero: { alignItems: 'center', gap: spacing.md, marginBottom: spacing.md },
-  logo: { width: 64, height: 64, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: font.heading + 4, fontWeight: '700' },
+  logo: { width: 52, height: 52, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: font.heading, fontWeight: '600' },
   subtitle: { fontSize: font.body, textAlign: 'center', lineHeight: 21, paddingHorizontal: spacing.lg },
   segment: { flexDirection: 'row', borderRadius: radius.md, padding: 4 },
   segmentItem: {

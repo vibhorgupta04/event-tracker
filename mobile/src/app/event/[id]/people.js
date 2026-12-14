@@ -12,7 +12,7 @@
  *   Only the event owner reaches this screen.
  */
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/theme';
@@ -23,6 +23,7 @@ import { TextField } from '@/components/text-field';
 import { Button } from '@/components/button';
 import { CenteredState, FormScreen } from '@/components/screen';
 import { api } from '@/lib/api';
+import { alert } from '@/lib/alert';
 import { formatMoney } from '@/lib/format';
 import { font, radius, spacing } from '@/theme';
 
@@ -84,7 +85,7 @@ export default function People() {
       setData(await api.patch(`/events/${id}/people/${editing.id}`, { name: editing.name.trim() }));
       setEditing(null);
     } catch (err) {
-      Alert.alert('Could not rename', err.message);
+      alert('Could not rename', err.message);
     }
   };
 
@@ -93,13 +94,13 @@ export default function People() {
     try {
       setData(await api.del(`/events/${id}/invites/${invite.id}`));
     } catch (err) {
-      Alert.alert('Could not cancel', err.message);
+      alert('Could not cancel', err.message);
     }
   };
 
   /** Remove after confirming; the server blocks people with expenses. */
   const remove = (person) =>
-    Alert.alert(`Remove ${person.name}?`, undefined, [
+    alert(`Remove ${person.name}?`, undefined, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove',
@@ -108,7 +109,7 @@ export default function People() {
           try {
             setData(await api.del(`/events/${id}/people/${person.id}`));
           } catch (err) {
-            Alert.alert('Cannot remove', err.message);
+            alert('Cannot remove', err.message);
           }
         },
       },
