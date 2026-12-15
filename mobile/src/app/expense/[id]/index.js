@@ -49,7 +49,7 @@ export default function ExpenseDetails() {
     navigation.setOptions({
       headerLeft: () => (
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => (navigation.canGoBack() ? router.back() : router.replace('/'))}
           hitSlop={8}
           accessibilityLabel="Back"
           style={[styles.headerBtn, { borderColor: colors.border, backgroundColor: colors.surface }]}

@@ -16,9 +16,10 @@
  *   anchor, which on web could land on /verify with no code request.
  */
 import { StatusBar } from 'expo-status-bar';
-import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router';
+import { Stack, ThemeProvider, DarkTheme, DefaultTheme, router } from 'expo-router';
 import { useEffect, useMemo } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { AppThemeProvider, useTheme } from '@/context/theme';
 import { AuthProvider, useAuth } from '@/context/auth';
 import { AlertHost } from '@/components/alert-host';
@@ -61,6 +62,21 @@ function Frame({ children }) {
   );
 }
 
+/**
+ * Header left button for a screen that is first in its stack. That happens
+ * after a web refresh (or deep link) lands straight on a detail screen: there
+ * is no previous screen, so the native back button disappears. This one goes
+ * to Events instead.
+ * @param {{ color: string }} props  the header tint colour
+ */
+function BackToEvents({ color }) {
+  return (
+    <Pressable hitSlop={8} onPress={() => router.replace('/')} accessibilityLabel="Back to events">
+      <Ionicons name="arrow-back" size={24} color={color} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   // On web the frame is fixed to all four window edges, so it always matches the
   // visible viewport at any width or height (including mobile browser toolbars).
@@ -97,13 +113,15 @@ function RootStack() {
       <WebFocusStyles ring={colors.primary} />
       <Frame>
       <Stack
-        screenOptions={{
+        screenOptions={({ navigation }) => ({
           headerShadowVisible: false,
           headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.text,
           headerBackButtonDisplayMode: 'minimal',
           contentStyle: { backgroundColor: colors.background },
-        }}
+          // First screen in the stack (e.g. after a web refresh): no native back button.
+          headerLeft: (navigation.getState()?.index ?? 0) > 0 ? undefined : () => <BackToEvents color={colors.text} />,
+        })}
       >
         <Stack.Protected guard={!user} redirectTo="/">
           <Stack.Screen name="sign-in" options={{ headerShown: false }} />
@@ -128,7 +146,7 @@ function RootStack() {
 
         {/* Reachable signed in or out: the invite link captures the token even
             when the visitor still needs to sign in. */}
-        <Stack.Screen name="join/[token]" options={{ title: '', headerBackVisible: false }} />
+        <Stack.Screen name="join/[token]" options={{ title: '', headerBackVisible: false, headerLeft: undefined }} />
       </Stack>
       </Frame>
       <AlertHost />
