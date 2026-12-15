@@ -82,6 +82,7 @@ function pickBillWeb(from) {
 
 /**
  * Ask permission and open the camera or the photo library.
+ * Exported as `scanBill` for the event screen's quick-scan shortcut.
  * @param {'camera'|'library'} from
  * @returns {Promise<object|null>}  the picked bill, or null if cancelled
  */
@@ -108,6 +109,14 @@ async function pickBill(from) {
     name: asset.fileName || `bill-${Date.now()}.jpg`,
     mimeType: asset.mimeType || 'image/jpeg',
   };
+}
+
+/**
+ * Open the camera (or the web file picker with the camera hint) to grab a
+ * single bill image/PDF. Returns the picked bill or null on cancel.
+ */
+export function scanBill() {
+  return pickBill('camera');
 }
 
 /** Attach, preview, replace or remove a bill. */
