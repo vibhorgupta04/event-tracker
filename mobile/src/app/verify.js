@@ -1,12 +1,14 @@
 /**
- * Enter code (route: /verify?method&value&isNew&devCode)
+ * Reset password (route: /verify?method&value&devCode)
  *
- *   Checks the 6-digit code (POST /auth/otp/verify) and starts the session.
- *   New users also enter their name here. "Resend" unlocks after 30 seconds,
- *   matching the server's throttle. In development the API returns the code
- *   and it is shown here so you can sign in without an SMS/email provider.
- *   Opened without a number/email (typed URL, restored tab), it goes back
- *   to /sign-in, since there is no code to check.
+ *   "Forgot password": enter the 6-digit code that was emailed and a new
+ *   password. POST /auth/otp/verify checks the code, saves the password and
+ *   starts the session. Accounts made before passwords existed set their
+ *   first one here. "Resend" unlocks after 30 seconds, matching the server's
+ *   throttle. In development the API returns the code and it is shown here,
+ *   so this works without an email provider. Opened without an email (typed
+ *   URL, restored tab), it goes back to /sign-in, since there is no code.
+ *   New accounts use /sign-up instead.
  */
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -20,16 +22,17 @@ import { api } from '@/lib/api';
 import { font, radius, spacing } from '@/theme';
 
 const RESEND_SECONDS = 30;
+const MIN_PASSWORD = 8; // matches the API (utils/password.js)
 
 export default function Verify() {
   const { colors } = useTheme();
   const { signIn } = useAuth();
   const params = useLocalSearchParams();
-  const method = params.method === 'email' ? 'email' : 'phone';
-  const isNew = params.isNew === '1';
+  const method = params.method === 'phone' ? 'phone' : 'email';
 
   const [code, setCode] = useState('');
-  const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [devCode, setDevCode] = useState(params.devCode || '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -42,23 +45,27 @@ export default function Verify() {
     return () => clearTimeout(t);
   }, [wait]);
 
-  // No number/email to verify: nothing to do here, start over.
+  // No email to verify: nothing to do here, start over.
   if (!params.value) return <Redirect href="/sign-in" />;
 
-  /** Verify the code; on success the root guard swaps to the app. */
+  /** Verify the code and save the new password; the root guard then swaps to the app. */
   const verify = async () => {
     if (code.length !== 6) {
       setError('Enter the 6-digit code');
       return;
     }
-    if (isNew && !name.trim()) {
-      setError('Tell us your name');
+    if (password.length < MIN_PASSWORD) {
+      setError(`Password must be at least ${MIN_PASSWORD} characters`);
+      return;
+    }
+    if (password !== confirm) {
+      setError('The passwords do not match');
       return;
     }
     setError('');
     setBusy(true);
     try {
-      const res = await api.post('/auth/otp/verify', { [method]: params.value, code, name: name.trim() || undefined });
+      const res = await api.post('/auth/otp/verify', { [method]: params.value, code, password });
       await signIn(res.token, res.user);
     } catch (err) {
       setError(err.message);
@@ -70,7 +77,7 @@ export default function Verify() {
   const resend = async () => {
     setError('');
     try {
-      const res = await api.post('/auth/otp/request', { [method]: params.value });
+      const res = await api.post('/auth/otp/request', { [method]: params.value, existing: true });
       setDevCode(res.devCode || '');
       setCode('');
       setWait(RESEND_SECONDS);
@@ -82,9 +89,9 @@ export default function Verify() {
   return (
     <FormScreen>
       <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.text }]}>Enter the code</Text>
+        <Text style={[styles.title, { color: colors.text }]}>Choose a new password</Text>
         <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-          Sent to <Text style={{ color: colors.text, fontWeight: '600' }}>{params.value}</Text>
+          Enter the code sent to <Text style={{ color: colors.text, fontWeight: '600' }}>{params.value}</Text>
         </Text>
       </View>
 
@@ -109,20 +116,34 @@ export default function Verify() {
         style={styles.codeWrap}
       />
 
-      {isNew ? (
-        <TextField
-          label="Your name"
-          value={name}
-          onChangeText={setName}
-          placeholder="How should we call you?"
-          autoCapitalize="words"
-          maxLength={80}
-        />
-      ) : null}
+      <TextField
+        label="New password"
+        value={password}
+        onChangeText={setPassword}
+        placeholder={`At least ${MIN_PASSWORD} characters`}
+        secureTextEntry
+        autoCapitalize="none"
+        autoComplete="new-password"
+        textContentType="newPassword"
+        maxLength={128}
+      />
+      <TextField
+        label="Confirm password"
+        value={confirm}
+        onChangeText={setConfirm}
+        placeholder="Type it again"
+        secureTextEntry
+        autoCapitalize="none"
+        autoComplete="new-password"
+        textContentType="newPassword"
+        maxLength={128}
+        returnKeyType="go"
+        onSubmitEditing={verify}
+      />
 
       {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
 
-      <Button title={isNew ? 'Create account' : 'Sign in'} onPress={verify} loading={busy} />
+      <Button title="Save password" onPress={verify} loading={busy} />
 
       <Pressable onPress={wait > 0 ? undefined : resend} style={styles.resend} hitSlop={8}>
         <Text style={[styles.resendText, { color: wait > 0 ? colors.textFaint : colors.primary }]}>

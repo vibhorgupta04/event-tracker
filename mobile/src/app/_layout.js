@@ -4,7 +4,7 @@
  *   Providers (appearance, session) wrap one native Stack. Screens are split
  *   into two guarded groups with Stack.Protected:
  *
- *     signed out   sign-in, verify
+ *     signed out   sign-in, sign-up, verify
  *     signed in    (tabs) [Events, Friends, Account], invites, event/*, expense/*, profile, appearance
  *
  *   join/:token (an invite link) sits outside both guards so it can capture the
@@ -111,6 +111,7 @@ function RootStack() {
       >
         <Stack.Protected guard={!user} redirectTo="/">
           <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+          <Stack.Screen name="sign-up" options={{ title: '' }} />
           <Stack.Screen name="verify" options={{ title: '' }} />
         </Stack.Protected>
 

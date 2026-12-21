@@ -13,6 +13,9 @@ const userSchema = new mongoose.Schema(
     name: { type: String, trim: true, maxlength: 80, default: '' },
     email: { type: String, trim: true, lowercase: true, index: { unique: true, sparse: true } },
     phone: { type: String, trim: true, index: { unique: true, sparse: true } },
+    // scrypt hash from utils/password.js. Missing for accounts made before
+    // passwords existed; those sign in with an email code and can set one.
+    passwordHash: { type: String },
     // ISO 4217 code used only for display in the app, e.g. "INR", "USD".
     currency: { type: String, trim: true, uppercase: true, maxlength: 3, default: 'INR' },
   },
@@ -29,6 +32,7 @@ userSchema.methods.toPublic = function toPublic() {
     name: this.name,
     email: this.email || null,
     phone: this.phone || null,
+    hasPassword: Boolean(this.passwordHash),
     currency: this.currency,
     createdAt: this.createdAt,
   };

@@ -5,9 +5,13 @@
  *     label    shown above the field
  *     error    red helper text under the field
  *     prefix   fixed text before the value (e.g. the currency symbol)
+ *
+ *   A field with `secureTextEntry` (a password) gets an eye button at the
+ *   right that shows or hides what was typed.
  */
 import { forwardRef, useState } from 'react';
-import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/theme';
 import { font, radius, spacing } from '@/theme';
 
@@ -18,9 +22,13 @@ function borderColorFor({ colors, error, focused }) {
   return colors.border;
 }
 
-export const TextField = forwardRef(function TextField({ label, error, prefix, style, multiline, onFocus, onBlur, ...props }, ref) {
+export const TextField = forwardRef(function TextField(
+  { label, error, prefix, style, multiline, onFocus, onBlur, secureTextEntry, ...props },
+  ref
+) {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
+  const [revealed, setRevealed] = useState(false);
 
   // Track focus so the box can show an intentional, branded ring. On web this
   // also lets us drop the browser's default outline (the stray white line) and
@@ -56,8 +64,20 @@ export const TextField = forwardRef(function TextField({ label, error, prefix, s
           onFocus={handleFocus}
           onBlur={handleBlur}
           style={[styles.input, multiline && styles.inputMultiline, webReset, { color: colors.text }]}
+          secureTextEntry={Boolean(secureTextEntry) && !revealed}
           {...props}
         />
+        {secureTextEntry ? (
+          <Pressable
+            onPress={() => setRevealed((r) => !r)}
+            hitSlop={8}
+            style={styles.eye}
+            accessibilityRole="button"
+            accessibilityLabel={revealed ? 'Hide password' : 'Show password'}
+          >
+            <Ionicons name={revealed ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
       </View>
       {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
     </View>
@@ -82,5 +102,6 @@ const styles = StyleSheet.create({
   prefix: { fontSize: font.body, marginRight: spacing.xs },
   input: { flex: 1, fontSize: font.body, paddingVertical: spacing.sm },
   inputMultiline: { minHeight: 90, textAlignVertical: 'top' },
+  eye: { marginLeft: spacing.sm, padding: spacing.xs },
   error: { fontSize: font.caption },
 });

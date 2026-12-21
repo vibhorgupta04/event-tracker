@@ -10,7 +10,7 @@ mobile/    React Native app (Expo SDK 58, Expo Router, plain JavaScript)
 
 ## Features
 
-- Sign in with a **mobile number or email** using a 6-digit one-time code (no passwords)
+- Create an account with full name, email, mobile number and password; the account is created once the email is verified with a 6-digit emailed code. Sign in with **email or mobile + password**; "Forgot password" resets it with an email code
 - **Events** with their **people** (people are just names, no account needed)
 - **Expenses**: amount, title, who paid, category, date, **notes** and a **bill photo** (camera or gallery)
 - Per-event **total**, **spend per person** (with share bars, tap to filter) and **spend per category**
@@ -90,10 +90,14 @@ All routes except `/health`, `/auth/*` and `/categories` need
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| POST | `/auth/otp/request` | `{ email }` or `{ phone }`: send a code |
-| POST | `/auth/otp/verify` | `{ email \| phone, code, name? }`: sign in or sign up, returns `{ token, user }` |
+| POST | `/auth/signup` | `{ name, email, mobile, password }`: check the details and email a verification code (post again to resend) |
+| POST | `/auth/signup/verify` | `{ email, code }`: create the account, returns `{ token, user }` |
+| POST | `/auth/login` | `{ email \| phone, password }`: sign in with a password, returns `{ token, user }` |
+| POST | `/auth/otp/request` | `{ email \| phone, existing? }`: send a code (with `existing: true`, 404 if there is no account) |
+| POST | `/auth/otp/verify` | `{ email \| phone, code, password? }`: sign an existing account in; with `password`, set it (forgot password). Returns `{ token, user }` |
 | GET | `/categories` | category list with icons and colours |
 | GET / PATCH / DELETE | `/me` | profile; edit `{ name, currency }`; delete account and all data |
+| POST | `/me/password` | `{ password, currentPassword? }`: set or change the password (current one needed if set) |
 | POST | `/me/contact` | `{ email \| phone, code }`: add or change a verified sign-in method |
 | DELETE | `/me/contact/:field` | remove email or phone (at least one must stay) |
 | GET / POST | `/events` | list (with totals) / create `{ name, date, description, people: [names] }` |

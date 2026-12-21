@@ -29,9 +29,17 @@ const env = Object.freeze({
   jwtSecret: required('JWT_SECRET'),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '30d',
   publicUrl: publicUrl().replace(/\/$/, ''),
-  // Email via Resend. Without a key, emails are only logged (local dev).
+  // Email via SMTP (wins when set) or Resend; with neither, emails are only
+  // logged (local dev). See utils/email.js.
+  smtp: {
+    host: process.env.SMTP_HOST || '',
+    port: Number(process.env.SMTP_PORT) || 465,
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS || '',
+  },
   resendApiKey: process.env.RESEND_API_KEY || '',
-  emailFrom: process.env.EMAIL_FROM || 'Event Expenses <onboarding@resend.dev>',
+  // Empty means each provider's default sender (see utils/email.js).
+  emailFrom: process.env.EMAIL_FROM || '',
 });
 
 /**

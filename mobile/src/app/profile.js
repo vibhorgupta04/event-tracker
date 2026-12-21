@@ -6,6 +6,7 @@
  *     sends a code to the new address (POST /auth/otp/request) and saves it
  *     only once the code checks out (POST /me/contact). Either can be
  *     removed as long as the other remains (DELETE /me/contact/:field).
+ *   - Password: set one, or change it with the current one (POST /me/password).
  */
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -157,6 +158,82 @@ function ContactEditor({ field }) {
   );
 }
 
+const MIN_PASSWORD = 8; // matches the API (utils/password.js)
+
+/** Set the account's password, or change it (needs the current one). */
+function PasswordEditor() {
+  const { colors } = useTheme();
+  const { user, setUser } = useAuth();
+  const hasPassword = Boolean(user?.hasPassword);
+
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const close = () => {
+    setOpen(false);
+    setCurrent('');
+    setNext('');
+    setConfirm('');
+    setError('');
+  };
+
+  /** Check the fields locally, then save. */
+  const save = async () => {
+    if (hasPassword && !current) return setError('Enter your current password');
+    if (next.length < MIN_PASSWORD) return setError(`Password must be at least ${MIN_PASSWORD} characters`);
+    if (next !== confirm) return setError('The passwords do not match');
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.post('/me/password', { password: next, currentPassword: hasPassword ? current : undefined });
+      setUser(res.user);
+      close();
+      alert('Password saved', 'You can now sign in with your email or mobile number and this password.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const secure = { secureTextEntry: true, autoCapitalize: 'none', maxLength: 128 };
+
+  return (
+    <View style={styles.contact}>
+      <View style={styles.contactTop}>
+        <View style={styles.flex}>
+          <Text style={[styles.contactLabel, { color: colors.textMuted }]}>Password</Text>
+          <Text style={[styles.contactValue, { color: hasPassword ? colors.text : colors.textFaint }]}>{hasPassword ? '••••••••' : 'Not set'}</Text>
+        </View>
+        {!open ? (
+          <Pressable onPress={() => setOpen(true)} hitSlop={8}>
+            <Text style={[styles.link, { color: colors.primary }]}>{hasPassword ? 'Change' : 'Set'}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {open ? (
+        <View style={styles.contactForm}>
+          {hasPassword ? (
+            <TextField value={current} onChangeText={setCurrent} placeholder="Current password" autoComplete="current-password" textContentType="password" autoFocus {...secure} />
+          ) : null}
+          <TextField value={next} onChangeText={setNext} placeholder={`New password (${MIN_PASSWORD}+ characters)`} autoComplete="new-password" textContentType="newPassword" autoFocus={!hasPassword} {...secure} />
+          <TextField value={confirm} onChangeText={setConfirm} placeholder="Confirm new password" autoComplete="new-password" textContentType="newPassword" onSubmitEditing={save} {...secure} />
+          {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+          <View style={styles.contactButtons}>
+            <Button title="Cancel" variant="secondary" onPress={close} compact style={styles.flex} />
+            <Button title="Save" onPress={save} loading={busy} compact style={styles.flex} />
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export default function Profile() {
   const { colors } = useTheme();
   const { user, setUser } = useAuth();
@@ -225,6 +302,8 @@ export default function Profile() {
           <ContactEditor field="phone" />
           <View style={[styles.divider, { backgroundColor: colors.border }]} />
           <ContactEditor field="email" />
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <PasswordEditor />
         </Card>
       </View>
     </FormScreen>

@@ -5,6 +5,8 @@
  *   PATCH  /me                 { name?, currency? }             edit profile
  *   POST   /me/contact         { email | phone, code }          add or change email / mobile
  *   DELETE /me/contact/:field  field = email | phone            remove one (never the last)
+ *   POST   /me/password        { password, currentPassword? }   set or change the password;
+ *                                                               the current one is needed if set
  *   DELETE /me                 delete the account, its events, expenses, bill files, invites
  *                              and relations (friends, blocks, reports); events it only joined
  *                              stay, with that person unlinked
@@ -23,6 +25,7 @@ const { removeUpload } = require('../middleware/upload');
 const { purgeRelations } = require('./relations');
 const { checkOtp } = require('../utils/otp');
 const { cleanEmail, cleanPhone, cleanText } = require('../utils/validate');
+const { cleanPassword, hashPassword, verifyPassword } = require('../utils/password');
 const { badRequest, HttpError } = require('../utils/httpError');
 
 const router = express.Router();
@@ -59,6 +62,23 @@ router.post('/contact', async (req, res) => {
 
   await checkOtp(value, body.code);
   req.user[field] = value;
+  await req.user.save();
+  res.json({ user: req.user.toPublic() });
+});
+
+/**
+ * POST /me/password — set a password, or change it. Changing one needs the
+ * current password (forgot it: sign in with an email code and set a new one
+ * there). A wrong current password answers 400, not 401, so the app does not
+ * treat it as an expired session.
+ */
+router.post('/password', async (req, res) => {
+  const body = req.body || {};
+  const password = cleanPassword(body.password);
+  if (req.user.passwordHash && !(await verifyPassword(body.currentPassword, req.user.passwordHash))) {
+    throw badRequest('Your current password is incorrect');
+  }
+  req.user.passwordHash = await hashPassword(password);
   await req.user.save();
   res.json({ user: req.user.toPublic() });
 });
