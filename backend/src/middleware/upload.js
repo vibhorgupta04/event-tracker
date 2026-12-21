@@ -9,7 +9,8 @@
  *   `sendUpload`   — stream a stored file back as the response body.
  *
  *   Two storage drivers, picked once at boot:
- *     blob  — when BLOB_READ_WRITE_TOKEN is set (Vercel): files go to a
+ *     blob  — when BLOB_READ_WRITE_TOKEN or BLOB_STORE_ID is set (a Blob
+ *             store connected on Vercel, or pulled locally): files go to a
  *             *private* Vercel Blob store under `uploads/<random name>` and
  *             are only ever read back by the API, never linked directly.
  *     disk  — otherwise (local dev): files go to backend/uploads/.
@@ -29,10 +30,14 @@ const { badRequest, notFound } = require('../utils/httpError');
 const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
 const BLOB_PREFIX = 'uploads/';
 const MAX_BYTES = 4 * 1024 * 1024;
-const USE_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+// A connected Blob store provides either a read-write token or, on newer
+// stores, BLOB_STORE_ID; the SDK then signs requests with Vercel's OIDC token,
+// which exists on Vercel itself or locally after `vercel env pull`.
+const HAS_OIDC = Boolean(process.env.VERCEL || process.env.VERCEL_OIDC_TOKEN);
+const USE_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN || (process.env.BLOB_STORE_ID && HAS_OIDC));
 
 if (process.env.VERCEL && !USE_BLOB) {
-  console.warn('[upload] BLOB_READ_WRITE_TOKEN is not set: uploads will fail on Vercel (read-only disk)');
+  console.warn('[upload] no Blob store connected (BLOB_READ_WRITE_TOKEN / BLOB_STORE_ID): uploads will fail on Vercel');
 }
 
 const IMAGE_TYPES = {
@@ -150,10 +155,10 @@ async function sendUpload(res, filename, missingMessage) {
   const name = path.basename(filename);
 
   if (!USE_BLOB) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       res.sendFile(path.join(UPLOAD_DIR, name), (err) => {
-        if (err && !res.headersSent) res.status(404).json({ error: missingMessage });
-        resolve();
+        if (!err) resolve();
+        else reject(res.headersSent ? err : notFound(missingMessage));
       });
     });
   }

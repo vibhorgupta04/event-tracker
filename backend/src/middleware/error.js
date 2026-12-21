@@ -24,6 +24,14 @@ function errorHandler(err, req, res, _next) {
   // A request that failed after multer saved its file must not leave it behind.
   if (req.file) removeUpload(req.file.filename);
 
+  // Half-sent file stream: nothing sensible left to answer with.
+  if (res.headersSent) return res.destroy();
+  // A file route may have set its type and caching already; an error must
+  // be sent as JSON and never cached (or the browser keeps the 404).
+  res.removeHeader('Content-Type');
+  res.removeHeader('Content-Length');
+  res.set('Cache-Control', 'no-store');
+
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
 
   if (err instanceof multer.MulterError) {
