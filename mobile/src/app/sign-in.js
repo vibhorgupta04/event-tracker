@@ -18,13 +18,15 @@ import { api } from '@/lib/api';
 import { font, radius, spacing } from '@/theme';
 
 const METHODS = [
-  { key: 'phone', label: 'Mobile', icon: 'call-outline' },
+  // Email first: it is the method that works in production (mobile codes
+  // need an SMS provider, which is not wired in yet).
   { key: 'email', label: 'Email', icon: 'mail-outline' },
+  { key: 'phone', label: 'Mobile', icon: 'call-outline' },
 ];
 
 export default function SignIn() {
   const { colors } = useTheme();
-  const [method, setMethod] = useState('phone');
+  const [method, setMethod] = useState('email');
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
