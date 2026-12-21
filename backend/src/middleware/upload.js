@@ -1,23 +1,39 @@
 /**
- * File uploads (multer):
+ * File uploads (multer + storage driver):
  *
  *   `uploadBill`  — a single file in the `bill` field: a JPEG, PNG, WebP, HEIC
- *                   image or a PDF, at most 10 MB (receipts).
+ *                   image or a PDF, at most 4 MB (receipts).
  *   `uploadImage` — a single file in the `image` field: an image only (no PDF),
- *                   at most 10 MB (an event's group photo).
+ *                   at most 4 MB (an event's group photo).
+ *   `removeUpload` — delete a stored file; files already gone are ignored.
+ *   `sendUpload`   — stream a stored file back as the response body.
  *
- *   Files are written to /uploads under a random name so the original name
- *   never touches the disk path. `removeUpload` deletes a stored file and
- *   ignores files already gone.
+ *   Two storage drivers, picked once at boot:
+ *     blob  — when BLOB_READ_WRITE_TOKEN is set (Vercel): files go to a
+ *             *private* Vercel Blob store under `uploads/<random name>` and
+ *             are only ever read back by the API, never linked directly.
+ *     disk  — otherwise (local dev): files go to backend/uploads/.
+ *   Either way the stored name is random, so the original name never reaches
+ *   a path, and routes keep only that name in `req.file.filename`.
+ *
+ *   The 4 MB cap keeps a whole multipart request under Vercel's 4.5 MB
+ *   request-body limit for serverless functions.
  */
-const fs = require('fs/promises');
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { Readable } = require('stream');
 const multer = require('multer');
-const { badRequest } = require('../utils/httpError');
+const { badRequest, notFound } = require('../utils/httpError');
 
 const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
-const MAX_BYTES = 10 * 1024 * 1024;
+const BLOB_PREFIX = 'uploads/';
+const MAX_BYTES = 4 * 1024 * 1024;
+const USE_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+
+if (process.env.VERCEL && !USE_BLOB) {
+  console.warn('[upload] BLOB_READ_WRITE_TOKEN is not set: uploads will fail on Vercel (read-only disk)');
+}
 
 const IMAGE_TYPES = {
   'image/jpeg': '.jpg',
@@ -28,51 +44,126 @@ const IMAGE_TYPES = {
 };
 const ALLOWED = { ...IMAGE_TYPES, 'application/pdf': '.pdf' };
 
-const storage = multer.diskStorage({
-  destination: UPLOAD_DIR,
-  filename: (_req, file, cb) => cb(null, crypto.randomBytes(16).toString('hex') + (ALLOWED[file.mimetype] || '')),
-});
+/**
+ * A fresh random file name with the extension for its mime type.
+ * @param {string} mimeType
+ * @returns {string}
+ */
+function randomName(mimeType) {
+  return crypto.randomBytes(16).toString('hex') + (ALLOWED[mimeType] || '');
+}
+
+let storage;
 
 /**
- * Build a single-file multer handler.
+ * Multer storage for the active driver. Built lazily so the disk driver's
+ * folder is only created when it is actually used (Vercel's disk is read-only).
+ * @returns {import('multer').StorageEngine}
+ */
+function getStorage() {
+  if (storage) return storage;
+  if (USE_BLOB) {
+    storage = multer.memoryStorage();
+  } else {
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    storage = multer.diskStorage({
+      destination: UPLOAD_DIR,
+      filename: (_req, file, cb) => cb(null, randomName(file.mimetype)),
+    });
+  }
+  return storage;
+}
+
+/** The Vercel Blob SDK, loaded only by the blob driver. */
+function blob() {
+  return require('@vercel/blob');
+}
+
+/**
+ * After multer (blob driver only): push the in-memory file to Blob storage
+ * and give it a `filename`, so routes see the same shape as on disk.
+ * @type {import('express').RequestHandler}
+ */
+async function persistToBlob(req, _res, next) {
+  if (!USE_BLOB || !req.file) return next();
+  const filename = randomName(req.file.mimetype);
+  await blob().put(BLOB_PREFIX + filename, req.file.buffer, {
+    access: 'private',
+    contentType: req.file.mimetype,
+    addRandomSuffix: false,
+  });
+  req.file.filename = filename;
+  req.file.buffer = undefined; // free the memory now that it is stored
+  next();
+}
+
+/**
+ * Build a single-file upload handler: multer, then the storage step.
  * @param {string} field       multipart field name to read the file from
  * @param {Record<string,string>} types  allowed mime types -> file extension
  * @param {string} message     error shown when the type is not allowed
+ * @returns {import('express').RequestHandler[]}
  */
 function singleUpload(field, types, message) {
-  return multer({
-    storage,
-    limits: { fileSize: MAX_BYTES, files: 1 },
-    fileFilter: (_req, file, cb) => {
-      if (types[file.mimetype]) cb(null, true);
-      else cb(badRequest(message));
-    },
-  }).single(field);
+  /** Multer for this field, created on first use so storage stays lazy. */
+  let handler;
+  const parse = (req, res, next) => {
+    handler ??= multer({
+      storage: getStorage(),
+      limits: { fileSize: MAX_BYTES, files: 1 },
+      fileFilter: (_req, file, cb) => {
+        if (types[file.mimetype]) cb(null, true);
+        else cb(badRequest(message));
+      },
+    }).single(field);
+    handler(req, res, next);
+  };
+  return [parse, persistToBlob];
 }
 
 const uploadBill = singleUpload('bill', ALLOWED, 'Bill must be an image (JPG, PNG, WebP, HEIC) or a PDF');
 const uploadImage = singleUpload('image', IMAGE_TYPES, 'Photo must be an image (JPG, PNG, WebP, HEIC)');
 
 /**
- * Delete a stored bill file by its on-disk name.
+ * Delete a stored file by its stored name; never throws.
  * @param {string|undefined} filename
  */
 async function removeUpload(filename) {
   if (!filename) return;
+  const name = path.basename(filename);
   try {
-    await fs.unlink(path.join(UPLOAD_DIR, path.basename(filename)));
+    if (USE_BLOB) await blob().del(BLOB_PREFIX + name);
+    else await fs.promises.unlink(path.join(UPLOAD_DIR, name));
   } catch (err) {
     if (err.code !== 'ENOENT') console.warn('[upload] could not delete', filename, err.message);
   }
 }
 
 /**
- * Absolute path of a stored bill, for streaming it back.
- * @param {string} filename
- * @returns {string}
+ * Stream a stored file as the response. The caller sets Content-Type and
+ * caching first; a missing file becomes a 404 with `missingMessage`.
+ * @param {import('express').Response} res
+ * @param {string} filename          stored name
+ * @param {string} missingMessage    error text when the file is gone
  */
-function uploadPath(filename) {
-  return path.join(UPLOAD_DIR, path.basename(filename));
+async function sendUpload(res, filename, missingMessage) {
+  const name = path.basename(filename);
+
+  if (!USE_BLOB) {
+    return new Promise((resolve) => {
+      res.sendFile(path.join(UPLOAD_DIR, name), (err) => {
+        if (err && !res.headersSent) res.status(404).json({ error: missingMessage });
+        resolve();
+      });
+    });
+  }
+
+  const result = await blob().get(BLOB_PREFIX + name, { access: 'private' });
+  if (!result || result.statusCode !== 200) throw notFound(missingMessage);
+  res.set('Content-Length', String(result.blob.size));
+  await new Promise((resolve, reject) => {
+    Readable.fromWeb(result.stream).on('error', reject).pipe(res).on('finish', resolve).on('error', reject);
+  });
 }
 
-module.exports = { uploadBill, uploadImage, removeUpload, uploadPath, MAX_BYTES };
+module.exports = { uploadBill, uploadImage, removeUpload, sendUpload, MAX_BYTES };

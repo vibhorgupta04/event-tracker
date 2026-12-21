@@ -11,7 +11,7 @@
 const multer = require('multer');
 const mongoose = require('mongoose');
 const { HttpError } = require('../utils/httpError');
-const { removeUpload } = require('./upload');
+const { removeUpload, MAX_BYTES } = require('./upload');
 
 /** 404 for any route nothing else matched. */
 function notFoundHandler(req, res) {
@@ -27,7 +27,7 @@ function errorHandler(err, req, res, _next) {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
 
   if (err instanceof multer.MulterError) {
-    const message = err.code === 'LIMIT_FILE_SIZE' ? 'File must be 10 MB or smaller' : err.message;
+    const message = err.code === 'LIMIT_FILE_SIZE' ? `File must be ${MAX_BYTES / (1024 * 1024)} MB or smaller` : err.message;
     return res.status(400).json({ error: message });
   }
 

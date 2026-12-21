@@ -107,5 +107,20 @@ All routes except `/health`, `/auth/*` and `/categories` need
 | GET / PATCH / DELETE | `/expenses/:id` | read / edit (`removeBill=true` drops the bill) / delete |
 | GET | `/expenses/:id/bill` | the bill file (event owner and accepted members) |
 
-Bills are JPG, PNG, WebP, HEIC or PDF up to 10 MB, stored in `backend/uploads/`
-under random names and never served publicly.
+Bills are JPG, PNG, WebP, HEIC or PDF up to 4 MB, stored under random names
+and never served publicly: in `backend/uploads/` locally, or in a private
+Vercel Blob store when `BLOB_READ_WRITE_TOKEN` is set.
+
+### Deploying the API to Vercel
+
+1. Create a free MongoDB Atlas M0 cluster. Under Network Access, allow
+   `0.0.0.0/0` (Vercel has no fixed IPs).
+2. Import the repo in Vercel and set **Root Directory** to `backend`.
+   `vercel.json` routes every path to `api/index.js`.
+3. Storage tab → create a **Blob** store (private) and connect it to the
+   project; this adds `BLOB_READ_WRITE_TOKEN`.
+4. Add environment variables: `MONGODB_URI`, `JWT_SECRET`,
+   `NODE_ENV=production`, and optionally `PUBLIC_URL` (defaults to the
+   project's production domain).
+5. Deploy, check `https://<project>.vercel.app/health`, then set the app's
+   `EXPO_PUBLIC_API_URL` to that URL.

@@ -24,7 +24,7 @@ const Expense = require('../models/Expense');
 const Event = require('../models/Event');
 const User = require('../models/User');
 const { requireAuth } = require('../middleware/auth');
-const { uploadBill, removeUpload, uploadPath } = require('../middleware/upload');
+const { uploadBill, removeUpload, sendUpload } = require('../middleware/upload');
 const { loadAccessibleEvent } = require('./events');
 const { normaliseCategory, CATEGORY_KEYS } = require('../utils/categories');
 const { cleanAmount, cleanText, cleanDate, assertId } = require('../utils/validate');
@@ -180,9 +180,7 @@ router.get('/expenses/:id/bill', requireAuth, async (req, res) => {
 
   res.type(expense.bill.mimeType);
   res.set('Cache-Control', 'private, max-age=3600');
-  res.sendFile(uploadPath(expense.bill.filename), (err) => {
-    if (err && !res.headersSent) res.status(404).json({ error: 'Bill file is missing' });
-  });
+  await sendUpload(res, expense.bill.filename, 'Bill file is missing');
 });
 
 module.exports = router;

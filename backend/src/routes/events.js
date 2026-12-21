@@ -51,7 +51,7 @@ const Expense = require('../models/Expense');
 const Invite = require('../models/Invite');
 const User = require('../models/User');
 const { requireAuth } = require('../middleware/auth');
-const { uploadImage, removeUpload, uploadPath } = require('../middleware/upload');
+const { uploadImage, removeUpload, sendUpload } = require('../middleware/upload');
 const { eventStats, eventSummary } = require('../utils/summary');
 const { areBlocked } = require('./relations');
 const { sendInviteMessage } = require('../utils/notify');
@@ -295,9 +295,7 @@ router.get('/:id/image', async (req, res) => {
 
   res.type(event.image.mimeType);
   res.set('Cache-Control', 'private, max-age=3600');
-  res.sendFile(uploadPath(event.image.filename), (err) => {
-    if (err && !res.headersSent) res.status(404).json({ error: 'Photo file is missing' });
-  });
+  await sendUpload(res, event.image.filename, 'Photo file is missing');
 });
 
 /** PATCH /events/:id/image — set or replace the group photo. */
