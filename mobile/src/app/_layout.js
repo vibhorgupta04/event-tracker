@@ -16,13 +16,13 @@
  *   anchor, which on web could land on /verify with no code request.
  */
 import { StatusBar } from 'expo-status-bar';
-import { Stack, ThemeProvider, DarkTheme, DefaultTheme, router } from 'expo-router';
+import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router';
 import { useEffect, useMemo } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Platform, StyleSheet, View } from 'react-native';
 import { AppThemeProvider, useTheme } from '@/context/theme';
 import { AuthProvider, useAuth } from '@/context/auth';
 import { AlertHost } from '@/components/alert-host';
+import { HeaderBack } from '@/components/header-buttons';
 
 /**
  * On web, replaces the browser's default focus outline (the stray white line
@@ -59,21 +59,6 @@ function Frame({ children }) {
     <View style={[styles.outer, { backgroundColor: colors.background }]}>
       <View style={[styles.column, { borderColor: colors.border }]}>{children}</View>
     </View>
-  );
-}
-
-/**
- * Header left button for a screen that is first in its stack. That happens
- * after a web refresh (or deep link) lands straight on a detail screen: there
- * is no previous screen, so the native back button disappears. This one goes
- * to Events instead.
- * @param {{ color: string }} props  the header tint colour
- */
-function BackToEvents({ color }) {
-  return (
-    <Pressable hitSlop={8} onPress={() => router.replace('/')} accessibilityLabel="Back to events">
-      <Ionicons name="arrow-back" size={24} color={color} />
-    </Pressable>
   );
 }
 
@@ -119,8 +104,9 @@ function RootStack() {
           headerTintColor: colors.text,
           headerBackButtonDisplayMode: 'minimal',
           contentStyle: { backgroundColor: colors.background },
-          // First screen in the stack (e.g. after a web refresh): no native back button.
-          headerLeft: (navigation.getState()?.index ?? 0) > 0 ? undefined : () => <BackToEvents color={colors.text} />,
+          // One back button everywhere. When the screen is first in the stack
+          // (e.g. after a web refresh) it goes to Events instead.
+          headerLeft: () => <HeaderBack canGoBack={(navigation.getState()?.index ?? 0) > 0} />,
         })}
       >
         <Stack.Protected guard={!user} redirectTo="/">

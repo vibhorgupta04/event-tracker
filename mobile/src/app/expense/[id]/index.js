@@ -19,6 +19,7 @@ import { useRequest } from '@/hooks/use-request';
 import { Avatar, Card, SectionTitle } from '@/components/bits';
 import { BillImage } from '@/components/bill';
 import { ConfirmModal } from '@/components/confirm-modal';
+import { HeaderActions, HeaderIconButton } from '@/components/header-buttons';
 import { CenteredState } from '@/components/screen';
 import { api } from '@/lib/api';
 import { alert } from '@/lib/alert';
@@ -43,31 +44,16 @@ export default function ExpenseDetails() {
   // may change or delete it. The event's role arrives with eventReq.
   const canEdit = Boolean(expense?.addedBy?.you || eventReq.data?.event.role === 'owner');
 
-  // A circular back button, and Edit + Delete grouped into a pill on the right —
-  // the pill only for those the backend lets change the expense.
+  // Delete + Edit on the right, only for those the backend lets change the
+  // expense. The back button comes from the root layout.
   useLayoutEffect(() => {
     navigation.setOptions({
-      headerLeft: () => (
-        <Pressable
-          onPress={() => (navigation.canGoBack() ? router.back() : router.replace('/'))}
-          hitSlop={8}
-          accessibilityLabel="Back"
-          style={[styles.headerBtn, { borderColor: colors.border, backgroundColor: colors.surface }]}
-        >
-          <Ionicons name="chevron-back" size={22} color={colors.text} />
-        </Pressable>
-      ),
       headerRight: () =>
         canEdit ? (
-          <View style={[styles.headerPill, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-            <Pressable hitSlop={8} onPress={() => setConfirmOpen(true)} accessibilityLabel="Delete expense" style={styles.pillBtn}>
-              <Ionicons name="trash-outline" size={20} color={colors.danger} />
-            </Pressable>
-            <View style={[styles.pillDivider, { backgroundColor: colors.border }]} />
-            <Pressable hitSlop={8} onPress={() => router.push(`/expense/${id}/edit`)} accessibilityLabel="Edit expense" style={styles.pillBtn}>
-              <Ionicons name="create-outline" size={20} color={colors.text} />
-            </Pressable>
-          </View>
+          <HeaderActions>
+            <HeaderIconButton icon="trash-outline" color={colors.danger} label="Delete expense" onPress={() => setConfirmOpen(true)} />
+            <HeaderIconButton icon="create-outline" label="Edit expense" onPress={() => router.push(`/expense/${id}/edit`)} />
+          </HeaderActions>
         ) : null,
     });
   }, [navigation, id, colors, canEdit]);
@@ -179,27 +165,6 @@ export default function ExpenseDetails() {
 
 const styles = StyleSheet.create({
   content: { padding: spacing.lg, gap: spacing.xl, paddingBottom: spacing.xxl },
-
-  // Header controls.
-  headerBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: spacing.xs,
-  },
-  headerPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.pill,
-    marginRight: spacing.xs,
-    overflow: 'hidden',
-  },
-  pillBtn: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs + 2 },
-  pillDivider: { width: StyleSheet.hairlineWidth, alignSelf: 'stretch', marginVertical: spacing.xs },
 
   // Summary row: category icon, title/amount/meta, bill thumbnail.
   summary: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, padding: spacing.lg },

@@ -12,7 +12,7 @@
  *   both reloaded whenever the screen regains focus.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,6 +22,9 @@ import { useRequest } from '@/hooks/use-request';
 import { Button } from '@/components/button';
 import { Avatar, Card, CategoryIcon, EmptyState, SectionTitle } from '@/components/bits';
 import { EventImage } from '@/components/group-photo';
+import { HeaderActions, HeaderIconButton } from '@/components/header-buttons';
+import { BottomSheet } from '@/components/bottom-sheet';
+import { InviteCard } from '@/components/invite-card';
 import { CenteredState } from '@/components/screen';
 import { scanBill } from '@/components/bill';
 import { BottomNav, BOTTOM_NAV_HEIGHT } from '@/components/bottom-nav';
@@ -100,47 +103,27 @@ function StatCard({ label, value, meta, color }) {
 }
 
 /**
- * Full-screen bottom sheet that slides up. Shows a title + subtitle header and
+ * Full-height sheet that slides up over the dimmed screen (the shared
+ * BottomSheet in its `full` form). Shows a title + subtitle header and
  * whatever `children` the caller wants (chart, stats, list). X button closes.
  */
 function ChartSheet({ visible, onClose, title, subtitle, children }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <View style={[styles.sheetBackdrop, { backgroundColor: colors.background }]}>
-        <View
-          style={[
-            styles.sheetCard,
-            { backgroundColor: colors.surface, paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom },
-          ]}
-        >
-          <View style={styles.sheetHead}>
-            <Pressable
-              onPress={onClose}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.sheetIconBtn,
-                { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-                pressed && { opacity: 0.7 },
-              ]}
-            >
-              <Ionicons name="close" size={18} color={colors.text} />
-            </Pressable>
-            <View style={[styles.sheetIconBtn, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
-              <Ionicons name="help-outline" size={18} color={colors.text} />
-            </View>
-          </View>
-          <View style={styles.sheetTitleBlock}>
-            <Text style={[styles.sheetTitle, { color: colors.text }]} numberOfLines={1}>{title}</Text>
-            {subtitle ? <Text style={[styles.sheetSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{subtitle}</Text> : null}
-          </View>
-          <ScrollView contentContainerStyle={styles.sheetBody} showsVerticalScrollIndicator={false}>
-            {children}
-          </ScrollView>
-        </View>
+    <BottomSheet full visible={visible} onClose={onClose} style={[styles.sheetCard, { paddingTop: insets.top + spacing.md }]}>
+      <View style={styles.sheetHead}>
+        <HeaderIconButton icon="close" label="Close" onPress={onClose} />
+        <HeaderIconButton icon="help-outline" label="Help" />
       </View>
-    </Modal>
+      <View style={styles.sheetTitleBlock}>
+        <Text style={[styles.sheetTitle, { color: colors.text }]} numberOfLines={1}>{title}</Text>
+        {subtitle ? <Text style={[styles.sheetSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{subtitle}</Text> : null}
+      </View>
+      <ScrollView contentContainerStyle={styles.sheetBody} showsVerticalScrollIndicator={false}>
+        {children}
+      </ScrollView>
+    </BottomSheet>
   );
 }
 
@@ -294,14 +277,12 @@ export default function EventScreen() {
     navigation.setOptions({
       title: event?.name || '',
       headerRight: () => (
-        <View style={styles.headerActions}>
-          <Pressable hitSlop={8} onPress={() => router.push(`/event/${id}/settings`)} accessibilityLabel="Event settings">
-            <Ionicons name="settings-outline" size={22} color={colors.text} />
-          </Pressable>
-        </View>
+        <HeaderActions>
+          <HeaderIconButton icon="settings-outline" label="Event settings" onPress={() => router.push(`/event/${id}/settings`)} />
+        </HeaderActions>
       ),
     });
-  }, [navigation, event?.name, id, colors.text]);
+  }, [navigation, event?.name, id]);
 
   const refresh = () => {
     eventReq.refresh();
@@ -433,7 +414,8 @@ export default function EventScreen() {
         {event.description ? <Text style={[styles.description, { color: colors.textMuted }]}>{event.description}</Text> : null}
       </Card>
 
-      {event.people.length ? (
+      {/* Breakdowns, totals and exports only mean something once money is logged. */}
+      {event.people.length && summary.count > 0 ? (
         <View style={styles.group}>
           <Tabs
             options={[
@@ -488,7 +470,10 @@ export default function EventScreen() {
           </View>
         )}
         ListEmptyComponent={
-          expensesReq.loading ? null : (
+          expensesReq.loading ? null : event.role === 'owner' && event.people.length <= 1 ? (
+            // Alone in the event: invite people rather than log expenses.
+            <InviteCard event={event} onEventData={eventReq.setData} />
+          ) : (
             <EmptyState
               icon="receipt-outline"
               title={event.people.length ? 'No expenses yet' : 'Add people first'}
@@ -801,7 +786,6 @@ export default function EventScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  headerActions: { flexDirection: 'row', gap: spacing.lg + 2, paddingHorizontal: spacing.xs },
   list: { padding: spacing.lg, paddingBottom: BOTTOM_NAV_HEIGHT + 72 },
   headerContent: { gap: spacing.xl, marginBottom: spacing.sm },
   photoWrap: { alignItems: 'center', marginBottom: -spacing.md },
@@ -830,22 +814,9 @@ const styles = StyleSheet.create({
   clear: { fontSize: font.small, fontWeight: '600' },
   round48: { width: 40, height: 40, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   overviewCard: { padding: spacing.lg, gap: spacing.lg },
-  sheetBackdrop: { flex: 1, alignItems: 'center' },
-  sheetCard: {
-    flex: 1,
-    width: '100%',
-    maxWidth: 560,
-    paddingHorizontal: spacing.lg,
-  },
+  // BottomSheet keeps it inside the app column on web; this is just the padding.
+  sheetCard: { paddingHorizontal: spacing.lg },
   sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sheetIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-  },
   sheetTitleBlock: { gap: 4, marginTop: spacing.xl },
   sheetTitle: { fontSize: font.heading, fontWeight: '700', letterSpacing: -0.4 },
   sheetSubtitle: { fontSize: font.body, fontWeight: '500' },

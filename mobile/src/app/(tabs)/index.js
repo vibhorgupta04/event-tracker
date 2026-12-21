@@ -17,6 +17,7 @@ import { useRequest } from '@/hooks/use-request';
 import { Button } from '@/components/button';
 import { Card, EmptyState } from '@/components/bits';
 import { EventImage } from '@/components/group-photo';
+import { HeaderActions, HeaderTextButton } from '@/components/header-buttons';
 import { CenteredState } from '@/components/screen';
 import { api } from '@/lib/api';
 import { alert } from '@/lib/alert';
@@ -84,16 +85,16 @@ export default function Events() {
     })();
   }, [user, refresh]);
 
-  // "+" in the header opens the new-event form.
+  // "Create event" in the header opens the new-event form.
   useLayoutEffect(() => {
     navigation.setOptions({
       headerRight: () => (
-        <Pressable onPress={() => router.push('/event/new')} hitSlop={10} accessibilityLabel="New event" style={styles.headerBtn}>
-          <Ionicons name="add-circle" size={28} color={colors.primary} />
-        </Pressable>
+        <HeaderActions>
+          <HeaderTextButton title="Create event" onPress={() => router.push('/event/new')} />
+        </HeaderActions>
       ),
     });
-  }, [navigation, colors.primary]);
+  }, [navigation]);
 
   if (loading || (error && !data)) {
     return <CenteredState error={error} onRetry={refresh} />;
@@ -146,7 +147,6 @@ export default function Events() {
 }
 
 const styles = StyleSheet.create({
-  headerBtn: { paddingHorizontal: spacing.lg },
   list: { padding: spacing.lg, paddingBottom: 110, flexGrow: 1 },
   invites: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, marginBottom: spacing.lg },
   invitesText: { flex: 1, fontSize: font.body, fontWeight: '600' },

@@ -8,13 +8,14 @@
  *   <EventForm initial withPeople onSubmit submitLabel footerExtra />
  *
  *   `onSubmit({ name, date, description, people? })` returns a promise; a
- *   rejection's message is shown under the form.
+ *   rejection's message is shown under the form. The form saves from a tick
+ *   button in the screen header; `submitLabel` is its accessibility label.
  */
 import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/theme';
-import { Button } from '@/components/button';
+import { useHeaderSave } from '@/components/header-buttons';
 import { TextField } from '@/components/text-field';
 import { FormScreen } from '@/components/screen';
 import { DateField } from '@/components/pickers';
@@ -66,8 +67,11 @@ export function EventForm({ initial, withPeople = false, onSubmit, submitLabel =
     }
   };
 
+  // Saves from the tick in the header; submitLabel names it for screen readers.
+  useHeaderSave({ onPress: submit, label: submitLabel, loading: saving });
+
   return (
-    <FormScreen footer={<Button title={submitLabel} onPress={submit} loading={saving} />}>
+    <FormScreen>
       <TextField
         label="Event name"
         value={name}

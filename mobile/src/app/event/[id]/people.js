@@ -8,6 +8,11 @@
  *   (pending or declined, with a cancel button) and move into "People" only
  *   once they accept.
  *
+ *   Your friends (GET /relations) who are not in the event yet are listed
+ *   under "Your friends" with a one-tap Invite, which sends the same invite
+ *   using the email or mobile on their account; an open invite shows as
+ *   "Invited". You are not listed yourself: as owner you are always in it.
+ *
  *   Each person row opens their member settings (rename, manage the
  *   relationship, shared groups, remove) on tap; the "..." button is a quick
  *   menu to open those settings or remove them from the group. Removing is
@@ -47,18 +52,46 @@ export default function People() {
   const { colors } = useTheme();
   const { user } = useAuth();
   const { data, error, loading, refresh, setData } = useRequest(`/events/${id}`);
+  // Your friends, offered for a one-tap invite (GET /relations).
+  const relationsReq = useRequest('/relations');
   const [contact, setContact] = useState('');
   const [notice, setNotice] = useState('');
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState('');
+  const [invitingId, setInvitingId] = useState(null);
 
   if (loading || (error && !data)) return <CenteredState error={error} onRetry={refresh} />;
 
   const { event, summary } = data;
   const invites = data.invites || [];
   const totals = Object.fromEntries(summary.byPerson.map((p) => [p.personId, p]));
-  // Your own entry sorts first and reads "You" in the list below.
-  const people = [...event.people].sort((a, b) => (b.you ? 1 : 0) - (a.you ? 1 : 0));
+  // Everyone else in the event; your own entry is left out (you're always in it).
+  const people = event.people.filter((p) => !p.you);
+
+  // Friends not in the event yet, each marked if an invite is already open.
+  const memberIds = new Set(event.people.map((p) => p.userId).filter(Boolean));
+  const invitedContacts = new Set(
+    invites.filter((inv) => inv.status !== 'declined').flatMap((inv) => [inv.email, inv.phone]).filter(Boolean).map((c) => c.toLowerCase()),
+  );
+  const friends = (relationsReq.data?.friends || [])
+    .map((f) => f.user)
+    .filter((u) => u && (u.email || u.phone) && !memberIds.has(u.id))
+    .map((u) => ({ ...u, invited: [u.email, u.phone].some((c) => c && invitedContacts.has(c.toLowerCase())) }));
+
+  /** Invite a friend by the contact on their account. */
+  const inviteFriend = async (friend) => {
+    setInvitingId(friend.id);
+    setNotice('');
+    try {
+      const res = await api.post(`/events/${id}/invites`, friend.email ? { email: friend.email } : { phone: friend.phone });
+      setData(res);
+      if (res.invite) setNotice(`Invite sent to ${friend.name || res.invite.to}. They join once they accept.`);
+    } catch (err) {
+      alert('Could not invite', err.message);
+    } finally {
+      setInvitingId(null);
+    }
+  };
 
   /** Invite the typed contact. */
   const add = async () => {
@@ -150,6 +183,31 @@ export default function People() {
         {notice ? <Text style={[styles.notice, { color: colors.textMuted }]}>{notice}</Text> : null}
       </View>
 
+      {friends.length ? (
+        <View style={styles.group}>
+          <SectionTitle>Your friends</SectionTitle>
+          <Card>
+            {friends.map((f, i) => (
+              <View
+                key={f.id}
+                style={[styles.row, i < friends.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }]}
+              >
+                <Avatar name={f.name || f.email || f.phone} size={36} />
+                <View style={styles.flex}>
+                  <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>{f.name || f.email || f.phone}</Text>
+                  {f.name ? <Text style={[styles.meta, { color: colors.textMuted }]} numberOfLines={1}>{f.email || f.phone}</Text> : null}
+                </View>
+                {f.invited ? (
+                  <Text style={[styles.invitedTag, { color: colors.textMuted }]}>Invited</Text>
+                ) : (
+                  <Button title="Invite" compact onPress={() => inviteFriend(f)} loading={invitingId === f.id} disabled={!!invitingId} />
+                )}
+              </View>
+            ))}
+          </Card>
+        </View>
+      ) : null}
+
       {invites.length ? (
         <View style={styles.group}>
           <SectionTitle>Invited</SectionTitle>
@@ -192,7 +250,7 @@ export default function People() {
 
       {people.length ? (
         <View style={styles.group}>
-          <SectionTitle>{people.length} {people.length === 1 ? 'person' : 'people'}</SectionTitle>
+          <SectionTitle>In this event · {people.length}</SectionTitle>
           <Card>
             {people.map((p, i) => {
               const stats = totals[p.id];
@@ -201,7 +259,7 @@ export default function People() {
                 <>
                   <Avatar name={p.name} size={36} />
                   <View style={styles.flex}>
-                    <Text style={[styles.name, { color: colors.text }]}>{p.you ? 'You' : p.name}</Text>
+                    <Text style={[styles.name, { color: colors.text }]}>{p.name}</Text>
                     <Text style={[styles.meta, { color: colors.textMuted }]}>
                       {formatMoney(stats?.total || 0, user?.currency)} · {stats?.count || 0} {stats?.count === 1 ? 'expense' : 'expenses'}
                     </Text>
@@ -210,14 +268,6 @@ export default function People() {
                 </>
               );
 
-              // Your own row is not tappable and has no menu.
-              if (p.you) {
-                return (
-                  <View key={p.id} style={[styles.row, divider]}>
-                    {body}
-                  </View>
-                );
-              }
               return (
                 <Pressable
                   key={p.id}
@@ -235,8 +285,8 @@ export default function People() {
           </Card>
         </View>
       ) : (
-        invites.length ? null : (
-          <EmptyState icon="people-outline" title="No people yet" message="Invite everyone who will spend money on this event. They join once they accept." />
+        invites.length || friends.length ? null : (
+          <EmptyState icon="people-outline" title="No one else yet" message="Invite everyone who will spend money on this event by mobile or email. They join once they accept." />
         )
       )}
     </FormScreen>
@@ -254,5 +304,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },
   name: { fontSize: font.body, fontWeight: '600' },
   meta: { fontSize: font.small, marginTop: 2 },
+  invitedTag: { fontSize: font.small, fontWeight: '600', paddingHorizontal: spacing.sm },
   menuBtn: { padding: spacing.xs, borderRadius: radius.pill },
 });

@@ -1,7 +1,8 @@
 /**
  * Bills:
  *
- *   <BillPicker value onChange />   attach a bill photo from the camera or gallery
+ *   <BillPicker value onChange label />   attach a bill photo from the camera or gallery
+ *                                         (label defaults to "Bill"; null hides it)
  *   <BillImage uri style />         show a stored bill (sends the session token)
  *
  *   `value` for BillPicker is one of:
@@ -21,13 +22,17 @@ import { getAuthToken } from '@/lib/api';
 import { alert } from '@/lib/alert';
 import { font, radius, spacing } from '@/theme';
 
+// expo-image's fade-in leaves authorised (blob) images invisible on web, so
+// fade only on native; on web the image simply appears.
+const IMAGE_FADE = Platform.OS === 'web' ? undefined : 150;
+
 /** Image of a bill, local or remote. */
 export function BillImage({ bill, style, contentFit = 'cover' }) {
   if (!bill) return null;
   const source = bill.local
     ? { uri: bill.uri }
     : { uri: bill.url, headers: { Authorization: `Bearer ${getAuthToken()}` } };
-  return <Image source={source} style={style} contentFit={contentFit} transition={150} />;
+  return <Image source={source} style={style} contentFit={contentFit} transition={IMAGE_FADE} />;
 }
 
 /** File extension -> MIME type, used on web when the browser reports none. */
@@ -120,7 +125,7 @@ export function scanBill() {
 }
 
 /** Attach, preview, replace or remove a bill. */
-export function BillPicker({ value, onChange }) {
+export function BillPicker({ value, onChange, label = 'Bill' }) {
   const { colors } = useTheme();
 
   /** Let the user choose a source. */
@@ -133,7 +138,7 @@ export function BillPicker({ value, onChange }) {
 
   return (
     <View style={styles.field}>
-      <Text style={[styles.label, { color: colors.textMuted }]}>Bill</Text>
+      {label ? <Text style={[styles.label, { color: colors.textMuted }]}>{label}</Text> : null}
       {value ? (
         <View style={[styles.preview, { borderColor: colors.border, backgroundColor: colors.surface }]}>
           {value.mimeType === 'application/pdf' ? (

@@ -14,6 +14,7 @@ import { useTheme } from '@/context/theme';
 import { useAuth } from '@/context/auth';
 import { Avatar, Card, SectionTitle } from '@/components/bits';
 import { Button } from '@/components/button';
+import { useHeaderSave } from '@/components/header-buttons';
 import { TextField } from '@/components/text-field';
 import { FormScreen } from '@/components/screen';
 import { api } from '@/lib/api';
@@ -184,8 +185,11 @@ export default function Profile() {
     }
   };
 
+  // Saves from the tick in the header, enabled once something has changed.
+  useHeaderSave({ onPress: save, label: 'Save profile', loading: saving, disabled: !dirty });
+
   return (
-    <FormScreen footer={<Button title="Save" onPress={save} loading={saving} disabled={!dirty} />}>
+    <FormScreen>
       <View style={styles.avatarWrap}>
         <Avatar name={name || user?.email || user?.phone} size={80} />
       </View>

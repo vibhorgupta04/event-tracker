@@ -19,6 +19,10 @@ import { API_URL, api, getAuthToken } from '@/lib/api';
 import { alert } from '@/lib/alert';
 import { font, radius, spacing } from '@/theme';
 
+// expo-image's fade-in leaves authorised (blob) images invisible on web, so
+// fade only on native; on web the image simply appears.
+const IMAGE_FADE = Platform.OS === 'web' ? undefined : 150;
+
 /**
  * The event's photo, or a tinted calendar icon when there is none.
  * @param {{ event: object, size?: number, rounded?: boolean, style?: any }} props
@@ -36,7 +40,7 @@ export function EventImage({ event, size = 48, rounded = true, style }) {
         }}
         style={[shape, style]}
         contentFit="cover"
-        transition={150}
+        transition={IMAGE_FADE}
       />
     );
   }

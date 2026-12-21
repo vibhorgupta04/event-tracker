@@ -1,22 +1,24 @@
 /**
  * Form pickers:
  *
- *   <DateField label value onChange />                    native date picker
- *   <CategoryPicker value onChange />                     grid of category icons
+ *   <DateField label value onChange />                    native date picker in a labelled box
+ *   <InlineDate value onChange />                         just the tappable date, for a list row
+ *   <CategoryPicker value onChange />                     wrapping pill chips of categories
  *   <PersonPicker people value onChange />                who paid; tap to pick in a sheet
+ *   <PersonSheet visible onClose people value onChange title />  the bottom sheet on its own
  *
  * On Android the date picker is a system dialog opened imperatively; on iOS
  * it is the compact inline control that pops a calendar.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/theme';
 import { CATEGORIES } from '@/lib/categories';
 import { formatDate } from '@/lib/format';
 import { Avatar } from '@/components/bits';
+import { BottomSheet } from '@/components/bottom-sheet';
 import { font, radius, spacing } from '@/theme';
 
 /** Format a Date as the `YYYY-MM-DD` value an <input type="date"> expects, in local time. */
@@ -149,59 +151,154 @@ export function DateField({ label, value, onChange }) {
   );
 }
 
-/** Pick one category from a wrapping grid of icons. */
+/**
+ * Just the date value, with no box or label, for a settings-style row: the
+ * formatted date in the primary colour; tapping it opens the platform's
+ * calendar (an invisible <input type="date"> on web, the system dialog on
+ * Android, the compact inline control on iOS). `value` is a Date.
+ * @param {{ value: Date, onChange: (d: Date) => void }} props
+ */
+export function InlineDate({ value, onChange }) {
+  const { colors, scheme } = useTheme();
+  const inputRef = useRef(null);
+
+  if (Platform.OS === 'ios') {
+    return (
+      <DateTimePicker
+        value={value}
+        mode="date"
+        display="compact"
+        themeVariant={scheme}
+        accentColor={colors.primary}
+        onChange={(_e, date) => date && onChange(date)}
+      />
+    );
+  }
+
+  /** Open the calendar: the browser's picker on web, the system dialog on Android. */
+  const open = () => {
+    if (Platform.OS === 'web') {
+      const el = inputRef.current;
+      if (el && typeof el.showPicker === 'function') el.showPicker();
+      else el?.focus();
+      return;
+    }
+    DateTimePickerAndroid.open({
+      value,
+      mode: 'date',
+      onChange: (event, date) => {
+        if (event.type === 'set' && date) onChange(date);
+      },
+    });
+  };
+
+  return (
+    <Pressable onPress={open} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Date: ${formatDate(value)}. Tap to change.`}>
+      <Text style={[styles.inlineValue, { color: colors.primary }]}>{formatDate(value)}</Text>
+      {Platform.OS === 'web' ? (
+        <input
+          ref={inputRef}
+          type="date"
+          tabIndex={-1}
+          aria-hidden="true"
+          value={toInputDate(value)}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (!v) return;
+            const [y, m, d] = v.split('-').map(Number);
+            onChange(new Date(y, m - 1, d));
+          }}
+          style={{ position: 'absolute', inset: 0, opacity: 0, pointerEvents: 'none', colorScheme: scheme }}
+        />
+      ) : null}
+    </Pressable>
+  );
+}
+
+/**
+ * Pick one category from wrapping pill chips (icon + name). The chosen chip
+ * is tinted in the category's colour. No label: the caller titles the group.
+ */
 export function CategoryPicker({ value, onChange }) {
   const { colors } = useTheme();
   return (
-    <View style={styles.field}>
-      <Text style={[styles.label, { color: colors.textMuted }]}>Category</Text>
-      <View style={styles.grid}>
-        {CATEGORIES.map((cat) => {
-          const selected = cat.key === value;
+    <View style={styles.chips} accessibilityRole="radiogroup">
+      {CATEGORIES.map((cat) => {
+        const selected = cat.key === value;
+        return (
+          <Pressable
+            key={cat.key}
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            accessibilityLabel={cat.label}
+            onPress={() => onChange(cat.key)}
+            style={({ pressed }) => [
+              styles.chip,
+              {
+                backgroundColor: selected ? cat.color + '1A' : colors.surface,
+                borderColor: selected ? cat.color : colors.border,
+              },
+              pressed && { opacity: 0.75 },
+            ]}
+          >
+            <Ionicons name={cat.icon} size={16} color={cat.color} />
+            <Text style={[styles.chipLabel, { color: selected ? colors.text : colors.textMuted }, selected && styles.chipLabelOn]}>
+              {cat.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/**
+ * Bottom sheet listing everyone to pick one person. "You" is listed first.
+ * @param {{ visible: boolean, onClose: () => void, people: {id: string, name: string, you?: boolean}[],
+ *           value: string|null, onChange: (id: string) => void, title: string }} props
+ */
+export function PersonSheet({ visible, onClose, people, value, onChange, title }) {
+  const { colors } = useTheme();
+  const ordered = [...people].sort((a, b) => (b.you ? 1 : 0) - (a.you ? 1 : 0));
+
+  return (
+    <BottomSheet visible={visible} onClose={onClose}>
+      <Text style={[styles.sheetTitle, { color: colors.text }]}>{title}</Text>
+      <ScrollView style={styles.sheetList} bounces={false}>
+        {ordered.map((p) => {
+          const isSel = p.id === value;
           return (
             <Pressable
-              key={cat.key}
+              key={p.id}
               accessibilityRole="radio"
-              accessibilityState={{ selected }}
-              accessibilityLabel={cat.label}
-              onPress={() => onChange(cat.key)}
-              style={[
-                styles.catItem,
-                { backgroundColor: selected ? cat.color + '1F' : colors.surface, borderColor: selected ? cat.color : colors.border },
-              ]}
+              accessibilityState={{ selected: isSel }}
+              onPress={() => {
+                onChange(p.id);
+                onClose();
+              }}
+              style={({ pressed }) => [styles.personRow, pressed && { backgroundColor: colors.surfaceAlt }]}
             >
-              <Ionicons name={cat.icon} size={22} color={cat.color} />
-              <Text style={[styles.catLabel, { color: selected ? colors.text : colors.textMuted }]} numberOfLines={1}>
-                {cat.label}
-              </Text>
+              <Avatar name={p.name} size={32} />
+              <Text style={[styles.personName, { color: colors.text }]} numberOfLines={1}>{p.you ? 'You' : p.name}</Text>
+              {isSel ? <Ionicons name="checkmark" size={20} color={colors.primary} /> : null}
             </Pressable>
           );
         })}
-      </View>
-    </View>
+      </ScrollView>
+    </BottomSheet>
   );
 }
 
 /**
  * Pick who paid. `people` is [{ id, name, you? }], `value` is a person id.
  * Shows the current choice as a single field — your own entry reads "You" —
- * and tapping it opens a bottom sheet of everyone to pick a different payer.
- * "You" is always listed first.
+ * and tapping it opens a PersonSheet to pick a different payer.
  */
 export function PersonPicker({ people, value, onChange, label = 'Paid by' }) {
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
-
-  // Your own entry sorts first and reads "You" throughout this picker.
-  const ordered = [...people].sort((a, b) => (b.you ? 1 : 0) - (a.you ? 1 : 0));
-  const nameOf = (p) => (p.you ? 'You' : p.name);
   const selected = people.find((p) => p.id === value) || null;
-
-  const choose = (p) => {
-    onChange(p.id);
-    setOpen(false);
-  };
+  const nameOf = (p) => (p.you ? 'You' : p.name);
 
   return (
     <View style={styles.field}>
@@ -222,37 +319,7 @@ export function PersonPicker({ people, value, onChange, label = 'Paid by' }) {
         )}
         <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
       </Pressable>
-
-      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)} statusBarTranslucent>
-        {/* Tap the backdrop to dismiss; the inner Pressable swallows taps on the sheet. */}
-        <Pressable style={[styles.overlay, { backgroundColor: colors.overlay }]} onPress={() => setOpen(false)}>
-          <Pressable
-            style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.border, paddingBottom: insets.bottom + spacing.sm }]}
-            onPress={() => {}}
-          >
-            <View style={[styles.handle, { backgroundColor: colors.border }]} />
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>{label}</Text>
-            <ScrollView style={styles.sheetList} bounces={false}>
-              {ordered.map((p) => {
-                const isSel = p.id === value;
-                return (
-                  <Pressable
-                    key={p.id}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: isSel }}
-                    onPress={() => choose(p)}
-                    style={({ pressed }) => [styles.personRow, pressed && { backgroundColor: colors.surfaceAlt }]}
-                  >
-                    <Avatar name={p.name} size={32} />
-                    <Text style={[styles.personName, { color: colors.text }]} numberOfLines={1}>{nameOf(p)}</Text>
-                    {isSel ? <Ionicons name="checkmark" size={20} color={colors.primary} /> : null}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <PersonSheet visible={open} onClose={() => setOpen(false)} people={people} value={value} onChange={onChange} title={label} />
     </View>
   );
 }
@@ -272,31 +339,21 @@ const styles = StyleSheet.create({
   iosBox: { justifyContent: 'space-between' },
   webBox: { minHeight: 46 },
   value: { flex: 1, fontSize: font.body },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  catItem: {
-    width: '31.5%',
+  inlineValue: { fontSize: font.body, fontWeight: '600' },
+  // Category chips.
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  chip: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xs,
-    borderRadius: radius.md,
+    gap: 6,
+    height: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
     borderWidth: 1,
   },
-  catLabel: { fontSize: font.caption, fontWeight: '500' },
+  chipLabel: { fontSize: font.small, fontWeight: '500' },
+  chipLabelOn: { fontWeight: '700' },
   // "Paid by" selector: the field shows the current payer; the sheet lists everyone.
-  overlay: { flex: 1, justifyContent: 'flex-end' },
-  sheet: {
-    width: '100%',
-    maxWidth: 480,
-    alignSelf: 'center',
-    borderTopLeftRadius: radius.lg + 6,
-    borderTopRightRadius: radius.lg + 6,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingTop: spacing.sm,
-    paddingHorizontal: spacing.sm,
-    overflow: 'hidden',
-  },
-  handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: radius.pill, marginBottom: spacing.sm },
   sheetTitle: { fontSize: font.title, fontWeight: '700', textAlign: 'center', paddingVertical: spacing.sm },
   sheetList: { maxHeight: 340 },
   personRow: {
