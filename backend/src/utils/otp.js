@@ -4,15 +4,20 @@
  *   createOtp(identifier, channel)   make a 6-digit code, store its hash, deliver it
  *   checkOtp(identifier, code)       true once for the right code, then the code is gone
  *
- * Delivery: no SMS or email provider is wired in yet. `deliver` logs the code
- * to the server console, and outside production the API also returns it as
- * `devCode` so the app can be tested end to end. To go live, send the code
- * from `deliver` with your provider (Twilio, MSG91, SES, SMTP...) and set
- * NODE_ENV=production so the code stops being returned.
+ * Delivery:
+ *   email  sent with Resend (utils/email.js) when RESEND_API_KEY is set,
+ *          otherwise only logged.
+ *   phone  no SMS provider yet: logged only. In production a phone code is
+ *          refused up front, because the user would never receive it.
+ * Outside production the code is also logged and returned to the app as
+ * `devCode` (routes/auth.js), so sign-in works locally with no provider.
+ * If delivery fails the pending code is dropped, so the user can retry
+ * at once instead of waiting out RESEND_SECONDS.
  */
 const crypto = require('crypto');
 const env = require('../config/env');
 const Otp = require('../models/Otp');
+const { sendEmail } = require('./email');
 const { badRequest, tooMany } = require('./httpError');
 
 /**
@@ -26,13 +31,37 @@ function hashCode(identifier, code) {
 }
 
 /**
- * Send the code to the user. Replace the body with a real provider.
+ * Refuse channels that cannot deliver a code here (phone in production).
+ * @param {'email'|'phone'} channel
+ */
+function assertDeliverable(channel) {
+  if (channel === 'phone' && env.isProd) {
+    throw badRequest('Sign-in with a mobile number is not available yet. Please use your email.');
+  }
+}
+
+/**
+ * Send the code to the user: email through Resend, phone only logged.
  * @param {'email'|'phone'} channel
  * @param {string} identifier
  * @param {string} code
  */
 async function deliver(channel, identifier, code) {
-  console.log(`[otp] ${channel} ${identifier} -> ${code}`);
+  if (!env.isProd) console.log(`[otp] ${channel} ${identifier} -> ${code}`);
+  if (channel !== 'email') return;
+
+  await sendEmail({
+    to: identifier,
+    subject: `${code} is your Event Expenses code`,
+    text:
+      `Your Event Expenses sign-in code is ${code}.\n\n` +
+      `It expires in ${Otp.TTL_MINUTES} minutes. If you didn't ask for it, you can ignore this email.`,
+    html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:420px;margin:0 auto;padding:24px;color:#111">
+  <p style="margin:0 0 12px">Your Event Expenses sign-in code is</p>
+  <p style="margin:0 0 16px;font-size:32px;font-weight:700;letter-spacing:6px">${code}</p>
+  <p style="margin:0;color:#555;font-size:14px">It expires in ${Otp.TTL_MINUTES} minutes. If you didn't ask for it, you can ignore this email.</p>
+</div>`,
+  });
 }
 
 /**
@@ -43,6 +72,7 @@ async function deliver(channel, identifier, code) {
  * @returns {Promise<string>}  the plain code (only ever returned in dev)
  */
 async function createOtp(identifier, channel) {
+  assertDeliverable(channel);
   const existing = await Otp.findOne({ identifier });
   if (existing && Date.now() - existing.updatedAt.getTime() < Otp.RESEND_SECONDS * 1000) {
     throw tooMany(`Please wait ${Otp.RESEND_SECONDS} seconds before asking for a new code`);
@@ -61,7 +91,12 @@ async function createOtp(identifier, channel) {
     { upsert: true, setDefaultsOnInsert: true }
   );
 
-  await deliver(channel, identifier, code);
+  try {
+    await deliver(channel, identifier, code);
+  } catch (err) {
+    await Otp.deleteOne({ identifier });
+    throw err;
+  }
   return code;
 }
 
