@@ -10,7 +10,7 @@ mobile/    React Native app (Expo SDK 58, Expo Router, plain JavaScript)
 
 ## Features
 
-- Create an account with full name, email, mobile number and password; the account is created once the email is verified with a 6-digit emailed code. Sign in with **email or mobile + password**; "Forgot password" resets it with an email code
+- Create an account with full name, email, mobile number and password; the account is created once the emailed verification link is opened. Sign in with **email or mobile + password**; "Forgot password" emails a link that opens a page to choose a new password
 - **Events** with their **people** (people are just names, no account needed)
 - **Expenses**: amount, title, who paid, category, date, **notes** and a **bill photo** (camera or gallery)
 - Per-event **total**, **spend per person** (with share bars, tap to filter) and **spend per category**
@@ -57,15 +57,18 @@ Scan the QR code with Expo Go (Android) or the Camera app (iOS). Phone and
 computer must be on the same Wi-Fi. If the app says it can't reach the server,
 check the IP in `mobile/.env` and that Windows Firewall allows Node on port 4000.
 
-### Sign-in codes in development
+### Email links in development
 
-No SMS or email provider is connected yet. While `NODE_ENV` is not
-`production`, the API prints each code in its console and returns it to the
-app, which shows it as "Dev mode code" on the code screen.
+Sign-up verification and "Forgot password" email a link to the web app
+(`APP_URL`, default `http://localhost:8081`). Without SMTP or Resend
+configured, no email is sent: while `NODE_ENV` is not `production` the API
+prints the link in its console and returns it to the app, which shows an
+"Open the link" button. The 6-digit codes that remain (adding a new email or
+mobile in the profile) work the same way, shown as "Dev mode code".
 
-To go live, send the code from `deliver()` in
-[backend/src/utils/otp.js](backend/src/utils/otp.js) with a provider (Twilio,
-MSG91, AWS SES, SMTP…) and set `NODE_ENV=production`.
+To go live, configure SMTP or Resend (see `backend/.env.example`), set
+`APP_URL` to the deployed web app and set `NODE_ENV=production`. Mobile
+numbers have no SMS provider yet; phone codes are logged only.
 
 ## Tests
 
@@ -90,11 +93,13 @@ All routes except `/health`, `/auth/*` and `/categories` need
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| POST | `/auth/signup` | `{ name, email, mobile, password }`: check the details and email a verification code (post again to resend) |
-| POST | `/auth/signup/verify` | `{ email, code }`: create the account, returns `{ token, user }` |
+| POST | `/auth/signup` | `{ name, email, mobile, password }`: check the details and email a verification link (post again to resend) |
+| POST | `/auth/signup/verify` | `{ token }` from the link: create the account, returns `{ token, user }` |
 | POST | `/auth/login` | `{ email \| phone, password }`: sign in with a password, returns `{ token, user }` |
-| POST | `/auth/otp/request` | `{ email \| phone, existing? }`: send a code (with `existing: true`, 404 if there is no account) |
-| POST | `/auth/otp/verify` | `{ email \| phone, code, password? }`: sign an existing account in; with `password`, set it (forgot password). Returns `{ token, user }` |
+| POST | `/auth/password/forgot` | `{ email }`: email a reset link (404 if there is no account) |
+| GET | `/auth/password/check` | `?token=`: is the reset link still good? Returns `{ email }` without using it |
+| POST | `/auth/password/reset` | `{ token, password }`: set the new password and sign in, returns `{ token, user }` |
+| POST | `/auth/otp/request` | `{ email \| phone }`: send a 6-digit code to prove a new email / mobile for the profile |
 | GET | `/categories` | category list with icons and colours |
 | GET / PATCH / DELETE | `/me` | profile; edit `{ name, currency }`; delete account and all data |
 | POST | `/me/password` | `{ password, currentPassword? }`: set or change the password (current one needed if set) |

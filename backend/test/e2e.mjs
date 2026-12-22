@@ -76,7 +76,7 @@ const PNG = Buffer.from(
 const section = (t) => console.log(`\n=== ${t} ===`);
 
 /**
- * Request a sign-in code and return the request response (with devCode).
+ * Request a code for a new email / mobile (profile) and return the response (with devCode).
  * @param {'email'|'phone'} field
  * @param {string} value
  */
@@ -87,6 +87,13 @@ async function requestCode(field, value) {
   }
   return r.body;
 }
+
+/**
+ * Pull the token out of a dev link returned by the API.
+ * @param {string} link  e.g. http://localhost:8081/verify-email?token=abc
+ * @returns {string}
+ */
+const tokenOf = (link) => new URL(link).searchParams.get('token');
 
 async function run() {
   const emailA = `e2e.a.${ts}@test.local`;
@@ -120,7 +127,7 @@ async function run() {
   }
 
   // ---------- AUTH ----------
-  section('Auth (sign-up: details first, then email code)');
+  section('Auth (sign-up: details first, then email link)');
   {
     const both = await api('POST', '/auth/otp/request', { json: { email: emailA, phone: phoneA } });
     check('request with both email+phone -> 400', both.status === 400, JSON.stringify(both.body));
@@ -132,17 +139,16 @@ async function run() {
     check('sign-up with a short password -> 400', shortPw.status === 400 && /password/i.test(shortPw.body.error), JSON.stringify(shortPw.body));
 
     const sA = await api('POST', '/auth/signup', { json: detailsA });
-    check('sign-up A: details accepted, code emailed', sA.status === 200 && sA.body.sent === true && !!sA.body.devCode, JSON.stringify(sA.body));
+    check('sign-up A: details accepted, link emailed', sA.status === 200 && sA.body.sent === true && /\/verify-email\?token=/.test(sA.body.devLink || ''), JSON.stringify(sA.body));
     const pending = await api('POST', '/auth/login', { json: { email: emailA, password: pwA } });
     check('no account before the email is verified', pending.status === 401, JSON.stringify(pending.body));
     const tooSoon = await api('POST', '/auth/signup', { json: detailsA });
     check('resend within 30s -> 429', tooSoon.status === 429, JSON.stringify(tooSoon.body));
 
-    const wrong = sA.body.devCode === '000000' ? '111111' : '000000';
-    const bv = await api('POST', '/auth/signup/verify', { json: { email: emailA, code: wrong } });
-    check('verify wrong code -> 400', bv.status === 400, JSON.stringify(bv.body));
+    const bv = await api('POST', '/auth/signup/verify', { json: { token: 'not-a-real-token' } });
+    check('verify with a wrong token -> 400', bv.status === 400, JSON.stringify(bv.body));
 
-    const vA = await api('POST', '/auth/signup/verify', { json: { email: emailA, code: sA.body.devCode } });
+    const vA = await api('POST', '/auth/signup/verify', { json: { token: tokenOf(sA.body.devLink) } });
     check('verify A -> 201 token + isNew', vA.status === 201 && !!vA.body.token && vA.body.isNew === true && vA.body.user.name === 'Alice', JSON.stringify(vA.body));
     check('sign-up mobile saved as phone', vA.body.user?.phone === signupMobileA, JSON.stringify(vA.body.user));
     check('sign-up sets a password (hash never sent)', vA.body.user?.hasPassword === true && !('passwordHash' in (vA.body.user || {})), JSON.stringify(vA.body.user));
@@ -154,14 +160,14 @@ async function run() {
     check('sign-up with a taken mobile -> 409', dupMobile.status === 409 && /mobile/i.test(dupMobile.body.error), JSON.stringify(dupMobile.body));
 
     const sB = await api('POST', '/auth/signup', { json: { name: 'Bob', email: emailB, mobile: signupMobileB, password: pwB } });
-    const vB = await api('POST', '/auth/signup/verify', { json: { email: emailB, code: sB.body.devCode } });
+    const vB = await api('POST', '/auth/signup/verify', { json: { token: tokenOf(sB.body.devLink) } });
     check('sign-up B -> token', vB.status === 201 && !!vB.body.token, JSON.stringify(vB.body));
     tokenB = vB.body.token;
 
-    const noPending = await api('POST', '/auth/signup/verify', { json: { email: emailC, code: '123456' } });
-    check('verify with no pending sign-up -> 400', noPending.status === 400, JSON.stringify(noPending.body));
-    const resetUnknown = await api('POST', '/auth/otp/request', { json: { email: emailC, existing: true } });
-    check('reset code for an unknown email -> 404, nothing sent', resetUnknown.status === 404 && !resetUnknown.body.devCode, JSON.stringify(resetUnknown.body));
+    const reuse = await api('POST', '/auth/signup/verify', { json: { token: tokenOf(sA.body.devLink) } });
+    check('a used verify link cannot be used again -> 400', reuse.status === 400, JSON.stringify(reuse.body));
+    const resetUnknown = await api('POST', '/auth/password/forgot', { json: { email: emailC } });
+    check('reset link for an unknown email -> 404, nothing sent', resetUnknown.status === 404 && !resetUnknown.body.devLink, JSON.stringify(resetUnknown.body));
   }
 
   section('Auth (password)');
@@ -176,10 +182,22 @@ async function run() {
     check('wrong password -> 401', wrongPw.status === 401, JSON.stringify(wrongPw.body));
     check('unknown account -> same 401 message', noUser.status === 401 && noUser.body.error === wrongPw.body.error, JSON.stringify(noUser.body));
 
-    // Forgot password: an email code plus a new password.
-    const resetReq = await api('POST', '/auth/otp/request', { json: { email: emailA, existing: true } });
-    const reset = await api('POST', '/auth/otp/verify', { json: { email: emailA, code: resetReq.body.devCode, password: pwA2 } });
-    check('reset password with an email code', reset.status === 200 && reset.body.isNew === false, JSON.stringify(reset.body));
+    // Forgot password: an emailed link, then a new password.
+    const resetReq = await api('POST', '/auth/password/forgot', { json: { email: emailA } });
+    check('forgot password emails a reset link', resetReq.status === 200 && /\/reset-password\?token=/.test(resetReq.body.devLink || ''), JSON.stringify(resetReq.body));
+    const resetToken = tokenOf(resetReq.body.devLink);
+    const resetAgain = await api('POST', '/auth/password/forgot', { json: { email: emailA } });
+    check('second reset link within 30s -> 429', resetAgain.status === 429, JSON.stringify(resetAgain.body));
+    const peek = await api('GET', `/auth/password/check?token=${resetToken}`);
+    check('reset link check -> email, link not used up', peek.status === 200 && peek.body.email === emailA, JSON.stringify(peek.body));
+    const peekBad = await api('GET', '/auth/password/check?token=nope');
+    check('bad reset link check -> 400', peekBad.status === 400, JSON.stringify(peekBad.body));
+    const shortReset = await api('POST', '/auth/password/reset', { json: { token: resetToken, password: 'short' } });
+    check('reset with a short password -> 400, link kept', shortReset.status === 400, JSON.stringify(shortReset.body));
+    const reset = await api('POST', '/auth/password/reset', { json: { token: resetToken, password: pwA2 } });
+    check('reset password with the emailed link', reset.status === 200 && reset.body.isNew === false && !!reset.body.token, JSON.stringify(reset.body));
+    const resetReuse = await api('POST', '/auth/password/reset', { json: { token: resetToken, password: pwA2 } });
+    check('a used reset link cannot be used again -> 400', resetReuse.status === 400, JSON.stringify(resetReuse.body));
     const oldPw = await api('POST', '/auth/login', { json: { email: emailA, password: pwA } });
     const newPw = await api('POST', '/auth/login', { json: { email: emailA, password: pwA2 } });
     check('old password stops working after reset', oldPw.status === 401, JSON.stringify(oldPw.body));

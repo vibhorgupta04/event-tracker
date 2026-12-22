@@ -29,7 +29,7 @@ export function AuthProvider({ children }) {
     await clearToken().catch(() => {});
   }, []);
 
-  /** Store a fresh session returned by /auth/otp/verify. */
+  /** Store a fresh session returned by sign-in, sign-up verification or a password reset. */
   const signIn = useCallback(async (token, nextUser) => {
     setAuthToken(token);
     await saveToken(token);

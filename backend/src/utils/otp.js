@@ -1,10 +1,9 @@
 /**
- * One-time codes:
+ * One-time codes (they prove a new email or mobile number when it is added to
+ * a profile; sign-up and password reset use emailed links, utils/emailLink.js):
  *
- *   createOtp(identifier, channel, { signup? })   make a 6-digit code, store its hash
- *                                                 (and any pending sign-up), deliver it
- *   checkOtp(identifier, code)       passes once for the right code, then the code is
- *                                    gone; returns the pending sign-up, if any
+ *   createOtp(identifier, channel)   make a 6-digit code, store its hash, deliver it
+ *   checkOtp(identifier, code)       passes once for the right code, then the code is gone
  *
  * Delivery:
  *   email  sent through SMTP or Resend (utils/email.js) when one is
@@ -12,7 +11,7 @@
  *   phone  no SMS provider yet: logged only. In production a phone code is
  *          refused up front, because the user would never receive it.
  * Outside production the code is also logged and returned to the app as
- * `devCode` (routes/auth.js), so sign-in works locally with no provider.
+ * `devCode` (routes/auth.js), so it works locally with no provider.
  * If delivery fails the pending code is dropped, so the user can retry
  * at once instead of waiting out RESEND_SECONDS.
  */
@@ -38,26 +37,25 @@ function hashCode(identifier, code) {
  */
 function assertDeliverable(channel) {
   if (channel === 'phone' && env.isProd) {
-    throw badRequest('Sign-in with a mobile number is not available yet. Please use your email.');
+    throw badRequest('Verifying a mobile number is not available yet. Please use your email.');
   }
 }
 
 /**
- * Send the code to the user: email through Resend, phone only logged.
+ * Send the code to the user: email through SMTP/Resend, phone only logged.
  * Outside production a failed email is only logged, because the API returns
  * the code as `devCode` anyway (e.g. Resend's test sender refuses any
  * address but the Resend account's own).
  * @param {'email'|'phone'} channel
  * @param {string} identifier
  * @param {string} code
- * @param {{ verify?: boolean }} [options]  verify: a sign-up's email check
  */
-async function deliver(channel, identifier, code, { verify = false } = {}) {
+async function deliver(channel, identifier, code) {
   if (!env.isProd) console.log(`[otp] ${channel} ${identifier} -> ${code}`);
   if (channel !== 'email') return;
 
   try {
-    await sendCodeEmail(identifier, code, verify);
+    await sendCodeEmail(identifier, code);
   } catch (err) {
     if (env.isProd) throw err;
     console.warn('[otp] email not sent (dev: use the code above):', err.message);
@@ -65,16 +63,15 @@ async function deliver(channel, identifier, code, { verify = false } = {}) {
 }
 
 /**
- * Email a code: a sign-up's email verification, or a sign-in / reset code.
+ * Email a code.
  * @param {string} to
  * @param {string} code
- * @param {boolean} verify  true for a new account's email verification
  */
-async function sendCodeEmail(to, code, verify) {
-  const lead = verify ? 'To verify your email and finish creating your Event Expenses account, enter this code:' : 'Your Event Expenses code is';
+async function sendCodeEmail(to, code) {
+  const lead = 'Your Event Expenses code is';
   await sendEmail({
     to,
-    subject: verify ? `${code} – verify your email for Event Expenses` : `${code} is your Event Expenses code`,
+    subject: `${code} is your Event Expenses code`,
     text:
       `${lead} ${code}\n\n` +
       `It expires in ${Otp.TTL_MINUTES} minutes. If you didn't ask for it, you can ignore this email.`,
@@ -91,11 +88,9 @@ async function sendCodeEmail(to, code, verify) {
  * Refuses a new code while the previous one is younger than RESEND_SECONDS.
  * @param {string} identifier  normalised email or phone
  * @param {'email'|'phone'} channel
- * @param {{ signup?: { name: string, phone: string, passwordHash: string } }} [options]
- *   signup: the pending account, kept with the code until it is verified
  * @returns {Promise<string>}  the plain code (only ever returned in dev)
  */
-async function createOtp(identifier, channel, { signup = null } = {}) {
+async function createOtp(identifier, channel) {
   assertDeliverable(channel);
   const existing = await Otp.findOne({ identifier });
   if (existing && Date.now() - existing.updatedAt.getTime() < Otp.RESEND_SECONDS * 1000) {
@@ -110,14 +105,13 @@ async function createOtp(identifier, channel, { signup = null } = {}) {
       channel,
       codeHash: hashCode(identifier, code),
       attempts: 0,
-      signup,
       expiresAt: new Date(Date.now() + Otp.TTL_MINUTES * 60 * 1000),
     },
     { upsert: true, setDefaultsOnInsert: true }
   );
 
   try {
-    await deliver(channel, identifier, code, { verify: Boolean(signup) });
+    await deliver(channel, identifier, code);
   } catch (err) {
     await Otp.deleteOne({ identifier });
     throw err;
@@ -130,7 +124,7 @@ async function createOtp(identifier, channel, { signup = null } = {}) {
  * the code is deleted after MAX_ATTEMPTS misses. Throws 400 on any failure.
  * @param {string} identifier
  * @param {string} code
- * @returns {Promise<{ signup: object|null }>}  the used code, with any pending sign-up
+ * @returns {Promise<void>}
  */
 async function checkOtp(identifier, code) {
   const otp = await Otp.findOne({ identifier });
@@ -153,7 +147,6 @@ async function checkOtp(identifier, code) {
   }
 
   await otp.deleteOne();
-  return { signup: otp.signup ? otp.signup.toObject() : null };
 }
 
 module.exports = { createOtp, checkOtp };

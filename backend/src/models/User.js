@@ -1,8 +1,8 @@
 /**
  * User:
  *
- *   An account that signs in with a one-time code sent to either an email
- *   address or a mobile number. Both are optional on their own but at least
+ *   An account that signs in with an email address or a mobile number plus a
+ *   password. Both are optional on their own but at least
  *   one is always present (the one used to sign up), and each is unique
  *   across users when set: sparse indexes ignore the unset ones.
  */
@@ -14,7 +14,7 @@ const userSchema = new mongoose.Schema(
     email: { type: String, trim: true, lowercase: true, index: { unique: true, sparse: true } },
     phone: { type: String, trim: true, index: { unique: true, sparse: true } },
     // scrypt hash from utils/password.js. Missing for accounts made before
-    // passwords existed; those sign in with an email code and can set one.
+    // passwords existed; those set one with "Forgot password" (an emailed link).
     passwordHash: { type: String },
     // ISO 4217 code used only for display in the app, e.g. "INR", "USD".
     currency: { type: String, trim: true, uppercase: true, maxlength: 3, default: 'INR' },

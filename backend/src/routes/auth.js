@@ -1,37 +1,39 @@
 /**
- * Sign-up and sign-in:
+ * Sign-up, sign-in and password reset:
  *
- *   POST /auth/signup         { name, email, mobile, password }  check the details, email a code
- *   POST /auth/signup/verify  { email, code }                    create the account, return a session
- *   POST /auth/login          { email | phone, password }        sign in with a password
- *   POST /auth/otp/request    { email | phone, existing? }       send a 6-digit code; with
- *                                                                `existing: true`, 404 if no account
- *   POST /auth/otp/verify     { email | phone, code, password? }  sign in with a code; with
- *                                                                `password`, also set a new one
+ *   POST /auth/signup           { name, email, mobile, password }  check the details, email a verify link
+ *   POST /auth/signup/verify    { token }                          the link was opened: create the
+ *                                                                  account, return a session
+ *   POST /auth/login            { email | phone, password }        sign in with a password
+ *   POST /auth/password/forgot  { email }                          email a reset link (existing accounts)
+ *   GET  /auth/password/check   ?token=                            is a reset link still good? -> { email }
+ *   POST /auth/password/reset   { token, password }                set the new password, return a session
+ *   POST /auth/otp/request      { email | phone }                  send a 6-digit code, to prove a new
+ *                                                                  email / mobile on a profile
  *
  * Sign-up takes every detail first and checks them all (email and mobile not
  * used, password long enough) before any email is sent. The details are kept
- * with the emailed code (password already hashed) and the account is only
- * created once the code is entered, so an unfinished sign-up never holds an
- * email or mobile number and expires with its code. The mobile number is not
+ * with the emailed link (password already hashed) and the account is only
+ * created once the link is opened, so an unfinished sign-up never holds an
+ * email or mobile number and expires with its link. The mobile number is not
  * checked by SMS (no provider yet); it lets the account sign in by mobile +
- * password. Posting /auth/signup again sends a fresh code (the resend).
+ * password. Posting /auth/signup again sends a fresh link (the resend).
  *
- * Sign-in: email or mobile + password. A code from /auth/otp/request also
- * signs an existing account in, and setting `password` with it is "forgot
- * password" (and how accounts from before passwords set their first one).
- * A code never creates an account; that is /auth/signup's job.
+ * Forgot password: the emailed link opens a page in the web app (APP_URL)
+ * that checks the link, asks for a new password and posts it to
+ * /auth/password/reset, which also signs the user in. Accounts made before
+ * passwords existed use the same flow to set their first one.
  *
- * Exactly one of email / phone is accepted per call. Every route is rate
- * limited per IP; failed password sign-ins are also limited per email/phone,
- * on top of the per-code attempt limit in utils/otp.js.
+ * Links are single use and live in models/LinkToken.js (utils/emailLink.js).
+ * Every route is rate limited per IP; failed password sign-ins are also
+ * limited per email/phone, on top of the per-email throttle on new links.
  */
 const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const env = require('../config/env');
 const User = require('../models/User');
-const Otp = require('../models/Otp');
-const { createOtp, checkOtp } = require('../utils/otp');
+const { createOtp } = require('../utils/otp');
+const { createLink, peekLink, useLink } = require('../utils/emailLink');
 const { signToken } = require('../middleware/auth');
 const { cleanEmail, cleanPhone, cleanText } = require('../utils/validate');
 const { cleanPassword, hashPassword, verifyPassword } = require('../utils/password');
@@ -67,7 +69,7 @@ const dummyHash = hashPassword('not-a-real-password');
 const WRONG_LOGIN = 'Incorrect email/mobile number or password';
 const EMAIL_TAKEN = 'An account with this email already exists. Sign in instead.';
 const MOBILE_TAKEN = 'That mobile number is already used by another account';
-const NO_ACCOUNT = 'No account uses this email or mobile number. Create an account first.';
+const NO_ACCOUNT = 'No account uses this email. Create an account first.';
 
 /**
  * Pull the single identifier out of a body.
@@ -94,7 +96,7 @@ async function assertUnused({ email, phone }) {
 
 /**
  * POST /auth/signup
- * Validates every detail, keeps them with a fresh code and emails it.
+ * Validates every detail, keeps them with a fresh link and emails it.
  */
 router.post('/signup', async (req, res) => {
   const body = req.body || {};
@@ -106,23 +108,18 @@ router.post('/signup', async (req, res) => {
   await assertUnused({ email, phone });
 
   const passwordHash = await hashPassword(password);
-  const code = await createOtp(email, 'email', { signup: { name, phone, passwordHash } });
+  const link = await createLink(email, 'signup', { signup: { name, phone, passwordHash } });
 
-  res.json({ sent: true, email, ...(env.isProd ? {} : { devCode: code }) });
+  res.json({ sent: true, email, ...(env.isProd ? {} : { devLink: link }) });
 });
 
 /**
  * POST /auth/signup/verify
- * Checks the emailed code and creates the account from the kept details.
+ * The emailed link was opened: creates the account from the kept details.
  */
 router.post('/signup/verify', async (req, res) => {
-  const email = cleanEmail(req.body?.email);
-  if (!(await Otp.exists({ identifier: email, signup: { $ne: null } }))) {
-    throw badRequest('This sign-up has expired. Please fill in your details again.');
-  }
-
-  const { signup } = await checkOtp(email, req.body.code);
-  if (!signup) throw badRequest('This sign-up has expired. Please fill in your details again.');
+  const { email, signup } = await useLink(req.body?.token, 'signup');
+  if (!signup) throw badRequest('This link has expired or was already used. Please sign up again.');
   // Taken meanwhile (another sign-up finished first)?
   await assertUnused({ email, phone: signup.phone });
 
@@ -153,16 +150,52 @@ router.post('/login', loginLimiter, async (req, res) => {
 });
 
 /**
+ * POST /auth/password/forgot
+ * Emails a reset link to an existing account's email.
+ */
+router.post('/password/forgot', async (req, res) => {
+  const email = cleanEmail(req.body?.email);
+  if (!(await User.exists({ email }))) throw notFound(NO_ACCOUNT);
+
+  const link = await createLink(email, 'reset');
+  res.json({ sent: true, email, ...(env.isProd ? {} : { devLink: link }) });
+});
+
+/**
+ * GET /auth/password/check
+ * Tells the reset page whether its link is still good, before the user types
+ * a new password. Does not use the link.
+ */
+router.get('/password/check', async (req, res) => {
+  res.json(await peekLink(req.query.token, 'reset'));
+});
+
+/**
+ * POST /auth/password/reset
+ * Uses the link to save a new password and signs the user in. The password is
+ * checked first, so a too-short one does not burn the link.
+ */
+router.post('/password/reset', async (req, res) => {
+  const password = cleanPassword(req.body?.password);
+  const { email } = await useLink(req.body?.token, 'reset');
+
+  const user = await User.findOne({ email });
+  if (!user) throw notFound(NO_ACCOUNT);
+  user.passwordHash = await hashPassword(password);
+  await user.save();
+
+  res.json({ token: signToken(user), user: user.toPublic(), isNew: false });
+});
+
+/**
  * POST /auth/otp/request
- * Sends a code (sign-in, password reset, or a new email/mobile for the
- * profile, which by design has no account yet). `isNew` tells the app no
- * account has this email or number; `existing: true` refuses that case.
+ * Sends a 6-digit code to prove a new email or mobile number for the profile
+ * (POST /me/contact), which by design has no account yet. `isNew` tells the
+ * app no account has this email or number.
  */
 router.post('/otp/request', async (req, res) => {
   const { channel, field, identifier } = readIdentifier(req.body);
   const isNew = !(await User.exists({ [field]: identifier }));
-  // Sign-in / reset: say so up front instead of emailing a code that cannot be used.
-  if (req.body.existing && isNew) throw notFound(NO_ACCOUNT);
   const code = await createOtp(identifier, channel);
 
   res.json({
@@ -171,28 +204,6 @@ router.post('/otp/request', async (req, res) => {
     isNew,
     ...(env.isProd ? {} : { devCode: code }),
   });
-});
-
-/**
- * POST /auth/otp/verify
- * Signs an existing account in with a code, setting a new password when one
- * is given. Returns a JWT.
- */
-router.post('/otp/verify', async (req, res) => {
-  const { field, identifier } = readIdentifier(req.body);
-  const password = req.body.password !== undefined ? cleanPassword(req.body.password) : null;
-
-  const user = await User.findOne({ [field]: identifier });
-  if (!user) throw notFound(NO_ACCOUNT);
-
-  await checkOtp(identifier, req.body.code);
-
-  if (password) {
-    user.passwordHash = await hashPassword(password);
-    await user.save();
-  }
-
-  res.json({ token: signToken(user), user: user.toPublic(), isNew: false });
 });
 
 module.exports = router;

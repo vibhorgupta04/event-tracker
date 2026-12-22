@@ -3,50 +3,40 @@
  *
  *   Two steps on one screen:
  *     details   full name, email, mobile number, password + confirm.
- *               POST /auth/signup checks them all and emails a 6-digit code.
- *     code      enter the code: POST /auth/signup/verify creates the account
- *               and signs in. "Resend" posts the same details again.
+ *               POST /auth/signup checks them all and emails a verify link.
+ *     email     "check your email". Opening the link lands on /verify-email,
+ *               which creates the account and signs in. "Resend" posts the
+ *               same details again.
  *
  *   The details stay in this screen's state (never in the URL), which is why
- *   the code step is not a separate route. In development the API returns
- *   the code and it is shown, so this works without an email provider.
+ *   the email step is not a separate route. In development the API returns
+ *   the link and it is shown, so this works without an email provider.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '@/context/theme';
-import { useAuth } from '@/context/auth';
 import { Button } from '@/components/button';
 import { TextField } from '@/components/text-field';
+import { CheckEmail } from '@/components/check-email';
 import { FormScreen } from '@/components/screen';
 import { api } from '@/lib/api';
-import { font, radius, spacing } from '@/theme';
+import { font, spacing } from '@/theme';
 
-const RESEND_SECONDS = 30;
 const MIN_PASSWORD = 8; // matches the API (utils/password.js)
 
 export default function SignUp() {
   const { colors } = useTheme();
-  const { signIn } = useAuth();
 
-  const [step, setStep] = useState('details'); // details | code
+  const [step, setStep] = useState('details'); // details | email
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [mobile, setMobile] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [code, setCode] = useState('');
-  const [devCode, setDevCode] = useState('');
+  const [devLink, setDevLink] = useState('');
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
-  const [wait, setWait] = useState(0);
-
-  // Countdown until "Resend" is allowed (the server's throttle).
-  useEffect(() => {
-    if (wait <= 0) return undefined;
-    const t = setTimeout(() => setWait((s) => s - 1), 1000);
-    return () => clearTimeout(t);
-  }, [wait]);
 
   /**
    * Check the form locally so most mistakes show without a round trip.
@@ -62,18 +52,21 @@ export default function SignUp() {
     return e;
   };
 
-  /** Send the details; the server checks them again and emails the code. */
+  /** Post the details; the server checks them again and emails the link. */
+  const send = async () => {
+    const res = await api.post('/auth/signup', { name: name.trim(), email: email.trim(), mobile: mobile.trim(), password });
+    setDevLink(res.devLink || '');
+  };
+
+  /** Validate the form, send it, and move to "check your email". */
   const submit = async () => {
     const e = validate();
     setErrors(e);
     if (Object.keys(e).length) return;
     setBusy(true);
     try {
-      const res = await api.post('/auth/signup', { name: name.trim(), email: email.trim(), mobile: mobile.trim(), password });
-      setDevCode(res.devCode || '');
-      setCode('');
-      setWait(RESEND_SECONDS);
-      setStep('code');
+      await send();
+      setStep('email');
     } catch (err) {
       // Point the server's message at the field it is about.
       const msg = err.message;
@@ -86,74 +79,23 @@ export default function SignUp() {
     }
   };
 
-  /** Check the code; on success the root guard swaps to the app. */
-  const verify = async () => {
-    if (code.length !== 6) {
-      setErrors({ code: 'Enter the 6-digit code' });
-      return;
-    }
-    setErrors({});
-    setBusy(true);
-    try {
-      const res = await api.post('/auth/signup/verify', { email: email.trim(), code });
-      await signIn(res.token, res.user);
-    } catch (err) {
-      setErrors({ code: err.message });
-      setBusy(false);
-    }
-  };
-
   /** Back to the form, e.g. to fix a typo in the email. */
   const editDetails = () => {
     setStep('details');
     setErrors({});
   };
 
-  if (step === 'code') {
+  if (step === 'email') {
     return (
       <FormScreen>
-        <View style={styles.header}>
-          <Text style={[styles.title, { color: colors.text }]}>Verify your email</Text>
-          <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-            We sent a 6-digit code to <Text style={{ color: colors.text, fontWeight: '600' }}>{email.trim()}</Text>
-          </Text>
-        </View>
-
-        {devCode ? (
-          <View style={[styles.devBox, { backgroundColor: colors.primarySoft }]}>
-            <Text style={[styles.devText, { color: colors.primary }]}>Dev mode code: {devCode}</Text>
-          </View>
-        ) : null}
-
-        <TextField
-          value={code}
-          onChangeText={(t) => {
-            setCode(t.replace(/\D/g, '').slice(0, 6));
-            setErrors({});
-          }}
-          placeholder="••••••"
-          keyboardType="number-pad"
-          textContentType="oneTimeCode"
-          autoComplete="one-time-code"
-          autoFocus
-          maxLength={6}
-          returnKeyType="go"
-          onSubmitEditing={verify}
-          error={errors.code}
+        <CheckEmail
+          title="Verify your email"
+          email={email.trim()}
+          devLink={devLink}
+          onResend={send}
+          onBack={editDetails}
+          backLabel="Change details"
         />
-
-        <Button title="Create account" onPress={verify} loading={busy} />
-
-        <View style={styles.row}>
-          <Pressable onPress={wait > 0 || busy ? undefined : submit} hitSlop={8}>
-            <Text style={[styles.link, { color: wait > 0 ? colors.textFaint : colors.primary }]}>
-              {wait > 0 ? `Resend code in ${wait}s` : 'Resend code'}
-            </Text>
-          </Pressable>
-          <Pressable onPress={editDetails} hitSlop={8}>
-            <Text style={[styles.link, { color: colors.primary }]}>Change details</Text>
-          </Pressable>
-        </View>
       </FormScreen>
     );
   }
@@ -162,7 +104,7 @@ export default function SignUp() {
     <FormScreen>
       <View style={styles.header}>
         <Text style={[styles.title, { color: colors.text }]}>Create your account</Text>
-        <Text style={[styles.subtitle, { color: colors.textMuted }]}>{"Fill in your details. We'll email you a code to verify your address."}</Text>
+        <Text style={[styles.subtitle, { color: colors.textMuted }]}>{"Fill in your details. We'll email you a link to verify your address."}</Text>
       </View>
 
       <TextField
@@ -243,9 +185,6 @@ const styles = StyleSheet.create({
   header: { gap: spacing.xs },
   title: { fontSize: font.heading, fontWeight: '700' },
   subtitle: { fontSize: font.body, lineHeight: 21 },
-  devBox: { padding: spacing.md, borderRadius: radius.md },
-  devText: { fontSize: font.small, fontWeight: '600', textAlign: 'center' },
-  row: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: spacing.sm },
   footer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.xs + 2 },
   footnote: { fontSize: font.body },
   link: { fontSize: font.body, fontWeight: '600' },

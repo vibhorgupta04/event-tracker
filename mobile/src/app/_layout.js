@@ -4,16 +4,17 @@
  *   Providers (appearance, session) wrap one native Stack. Screens are split
  *   into two guarded groups with Stack.Protected:
  *
- *     signed out   sign-in, sign-up, verify
+ *     signed out   sign-in, sign-up
  *     signed in    (tabs) [Events, Friends, Account], invites, event/*, expense/*, profile, appearance
  *
- *   join/:token (an invite link) sits outside both guards so it can capture the
- *   token whether or not the visitor is signed in.
+ *   join/:token (an invite link), verify-email and reset-password (the links
+ *   in emails) sit outside both guards so they work whether or not the
+ *   visitor is signed in.
  *
  *   Signing in or out flips the guards. Each group names where a blocked
  *   visit goes (redirectTo): signed-out visitors to /sign-in, signed-in
  *   users to / (Events). Without it the router falls back to the stack's
- *   anchor, which on web could land on /verify with no code request.
+ *   anchor, which on web could land on a screen that needs state it does not have.
  */
 import { StatusBar } from 'expo-status-bar';
 import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router';
@@ -134,6 +135,8 @@ function RootStack() {
         {/* Reachable signed in or out: the invite link captures the token even
             when the visitor still needs to sign in. */}
         <Stack.Screen name="join/[token]" options={{ title: '', headerBackVisible: false, headerLeft: undefined }} />
+        <Stack.Screen name="verify-email" options={{ headerShown: false }} />
+        <Stack.Screen name="reset-password" options={{ headerShown: false }} />
       </Stack>
       </Frame>
       <AlertHost />

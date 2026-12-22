@@ -29,6 +29,9 @@ const env = Object.freeze({
   jwtSecret: required('JWT_SECRET'),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '30d',
   publicUrl: publicUrl().replace(/\/$/, ''),
+  // The web app's address, used for the links in emails (verify email, reset
+  // password). Local dev falls back to Expo's web port; production needs it set.
+  appUrl: (process.env.APP_URL || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:8081')).replace(/\/$/, ''),
   // Email via SMTP (wins when set) or Resend; with neither, emails are only
   // logged (local dev). See utils/email.js.
   smtp: {

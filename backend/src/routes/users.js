@@ -68,7 +68,7 @@ router.post('/contact', async (req, res) => {
 
 /**
  * POST /me/password — set a password, or change it. Changing one needs the
- * current password (forgot it: sign in with an email code and set a new one
+ * current password (forgot it: use the emailed reset link and set a new one
  * there). A wrong current password answers 400, not 401, so the app does not
  * treat it as an expired session.
  */

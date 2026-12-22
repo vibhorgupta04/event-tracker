@@ -3,10 +3,11 @@
  *
  *   Two views on one screen:
  *     signin   email or mobile number + password (POST /auth/login)
- *     reset    "forgot password": a 6-digit code is emailed (POST
- *              /auth/otp/request, existing accounts only), then the verify
- *              screen asks for a new password. Accounts made before
- *              passwords existed use this to set their first one.
+ *     reset    "forgot password": a reset link is emailed (POST
+ *              /auth/password/forgot, existing accounts only). Opening it
+ *              lands on /reset-password, which asks for a new password.
+ *              Accounts made before passwords existed use this to set
+ *              their first one.
  *   "Create an account" opens /sign-up.
  */
 import { useState } from 'react';
@@ -18,6 +19,7 @@ import { useTheme } from '@/context/theme';
 import { useAuth } from '@/context/auth';
 import { Button } from '@/components/button';
 import { TextField } from '@/components/text-field';
+import { CheckEmail } from '@/components/check-email';
 import { FormScreen } from '@/components/screen';
 import { api } from '@/lib/api';
 import { font, radius, spacing } from '@/theme';
@@ -32,6 +34,8 @@ export default function SignIn() {
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
   const [email, setEmail] = useState('');
+  const [sent, setSent] = useState(false); // reset link emailed
+  const [devLink, setDevLink] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -39,6 +43,7 @@ export default function SignIn() {
   const go = (next) => {
     if (next !== 'signin' && login.includes('@')) setEmail(login.trim());
     setView(next);
+    setSent(false);
     setError('');
   };
 
@@ -59,21 +64,23 @@ export default function SignIn() {
     }
   };
 
-  /** Email a reset code and move to the verify screen. */
-  const sendCode = async () => {
-    const trimmed = email.trim();
-    if (!trimmed) {
+  /** Post the email; the server mails the reset link. */
+  const requestLink = async () => {
+    const res = await api.post('/auth/password/forgot', { email: email.trim() });
+    setDevLink(res.devLink || '');
+  };
+
+  /** Email a reset link and show "check your email". */
+  const sendLink = async () => {
+    if (!email.trim()) {
       setError('Enter your email');
       return;
     }
     setError('');
     setBusy(true);
     try {
-      const res = await api.post('/auth/otp/request', { email: trimmed, existing: true });
-      router.push({
-        pathname: '/verify',
-        params: { method: 'email', value: trimmed, purpose: 'reset', devCode: res.devCode || '' },
-      });
+      await requestLink();
+      setSent(true);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -87,6 +94,23 @@ export default function SignIn() {
     </Pressable>
   );
 
+  if (view === 'reset' && sent) {
+    return (
+      <SafeAreaView style={[styles.flex, { backgroundColor: colors.background }]}>
+        <FormScreen contentStyle={styles.content}>
+          <CheckEmail
+            title="Check your email"
+            email={email.trim()}
+            devLink={devLink}
+            onResend={requestLink}
+            onBack={() => go('signin')}
+            backLabel="Back to sign in"
+          />
+        </FormScreen>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: colors.background }]}>
       <FormScreen contentStyle={styles.content}>
@@ -98,7 +122,7 @@ export default function SignIn() {
           <Text style={[styles.subtitle, { color: colors.textMuted }]}>
             {view === 'signin'
               ? 'Track who spent what on every event, and what it cost in total.'
-              : "We'll email you a 6-digit code, then you can choose a new password."}
+              : "We'll email you a link where you can choose a new password."}
           </Text>
         </View>
 
@@ -155,10 +179,10 @@ export default function SignIn() {
               autoComplete="email"
               textContentType="emailAddress"
               returnKeyType="go"
-              onSubmitEditing={sendCode}
+              onSubmitEditing={sendLink}
               error={error}
             />
-            <Button title="Send code" onPress={sendCode} loading={busy} />
+            <Button title="Send reset link" onPress={sendLink} loading={busy} />
             <View style={styles.footer}>
               {link('Back to sign in', () => go('signin'))}
             </View>
